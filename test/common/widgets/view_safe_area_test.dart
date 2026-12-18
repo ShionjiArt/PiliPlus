@@ -16,7 +16,7 @@ void main() {
         child: Row(
           children: [
             Expanded(
-              child: ViewSafeArea(
+              child: ViewSafeArea.only(
                 left: left,
                 right: right,
                 overVerticalBar: true,
@@ -85,6 +85,42 @@ void main() {
     );
   });
 
+  /// 和播放器底部那一排按钮一样：左右都让开，但竖状态栏那一侧不让开
+  testWidgets('horizontal leaves out only the vertical status bar', (
+    tester,
+  ) async {
+    IOSNativeTabBar.safeArea.value = const EdgeInsets.only(left: 62, right: 84);
+    await tester.pumpWidget(
+      const MediaQuery(
+        data: MediaQueryData(size: Size(800, 400)),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: NativeSafeArea(
+            scale: 1,
+            child: ViewSafeArea.horizontal(
+              minLeft: 8,
+              minRight: 8,
+              overVerticalBar: true,
+              child: SizedBox.expand(),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester
+          .widget<Padding>(
+            find.descendant(
+              of: find.byType(ViewSafeArea),
+              matching: find.byType(Padding),
+            ),
+          )
+          .padding,
+      const EdgeInsets.only(left: 70, right: 8),
+    );
+  });
+
   testWidgets('keeps the old behavior without the flag', (tester) async {
     IOSNativeTabBar.safeArea.value = const EdgeInsets.only(left: 84);
     await tester.pumpWidget(
@@ -94,8 +130,8 @@ void main() {
           textDirection: TextDirection.ltr,
           child: NativeSafeArea(
             scale: 1,
-            child: ViewSafeArea(
-              right: false,
+            child: ViewSafeArea.only(
+              left: true,
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: SizedBox(key: box, width: 40, height: 40),

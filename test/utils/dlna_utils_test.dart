@@ -18,17 +18,22 @@ DLNADevice deviceWithControlUrl(String path) => DLNADevice(
   ),
 );
 
+// dlna_dart sends requests to Uri.parse(controlURL(...)), which drops the
+// "./" segment, so compare the URL that is actually requested. Since
+// dlna_dart 0.1.4, controlURL no longer throws for these paths.
+String requestedUrl(DLNADevice device, String type) =>
+    Uri.parse(device.controlURL(type)).toString();
+
 void main() {
   test('legacy Lebo control URL resolves before sending a cast request', () {
     final device = deviceWithControlUrl(
       '_urn:schemas-upnp-org:service:AVTransport_control',
     );
-    expect(() => device.controlURL('AVTransport'), throwsFormatException);
 
     normalizeLegacyDlnaControlUrls(device);
 
     expect(
-      device.controlURL('AVTransport'),
+      requestedUrl(device, 'AVTransport'),
       'http://192.0.2.1:49152/_urn:schemas-upnp-org:service:AVTransport_control',
     );
     normalizeLegacyDlnaControlUrls(device);
@@ -72,7 +77,7 @@ void main() {
     normalizeLegacyDlnaControlUrls(device);
     for (final service in ['AVTransport', 'RenderingControl']) {
       expect(
-        device.controlURL(service),
+        requestedUrl(device, service),
         'http://192.0.2.1:54321/_urn:schemas-upnp-org:service:${service}_control',
       );
     }

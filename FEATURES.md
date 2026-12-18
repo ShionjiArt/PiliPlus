@@ -32,7 +32,7 @@
 - [x] 修复开启「改用侧边栏」后首页搜索栏和头像消失：iOS 26 起的 iPhone 由系统标签栏负责导航，这个设置不再生效并在设置里置灰（普通 iPhone 也适用）（[#19](https://github.com/ShionjiART/PiliPlus/pull/19)）
 - [x] 合上时二级页面在竖状态栏显示返回键；首页等一级页面和视频页不显示，弹窗不影响（[#21](https://github.com/ShionjiART/PiliPlus/pull/21)）。页面左上角的返回键起初保留，后来去掉（[#28](https://github.com/ShionjiART/PiliPlus/pull/28)）
 - [x] 一级页面的竖状态栏顶部放头像，以及搜索和私信的组合按钮，私信带未读角标；未登录时不显示私信，头像点了去登录；首页顶部的头像在 Duo 上去掉（[#22](https://github.com/ShionjiART/PiliPlus/pull/22)）
-- [x] 视频页的底部弹窗（长按评论的菜单、分享、收藏、缓存、转发、播放器设置等）和页面一样铺满竖状态栏的位置，右边不再留出一条（[#25](https://github.com/ShionjiART/PiliPlus/pull/25)）。后来修复横屏时播放器设置面板、播放信息等弹窗和对话框里的列表整体右移一截：竖状态栏的安全区不再传给弹窗里的内容（[#67](https://github.com/ShionjiART/PiliPlus/pull/67)）
+- [x] 视频页的底部弹窗（长按评论的菜单、分享、收藏、缓存、转发、播放器设置等）和页面一样铺满竖状态栏的位置，右边不再留出一条（[#25](https://github.com/ShionjiART/PiliPlus/pull/25)）。后来修复横屏时播放器设置面板、播放信息等弹窗和对话框里的列表整体右移一截：竖状态栏的安全区不再传给弹窗里的内容（[#67](https://github.com/ShionjiART/PiliPlus/pull/67)）。再后来修复评论和弹幕的输入框右边空出一条：竖状态栏隐藏时输入框也铺满（[#77](https://github.com/ShionjiArt/PiliPlus/pull/77)）
 - [x] 动态详情页的点赞、评论、分享、转发放进竖状态栏，带简短的数量（1.2万、1千万、1.2亿）；发评论单独一个按钮放在最下面，代替页面上的悬浮按钮；底部操作栏保留（[#26](https://github.com/ShionjiART/PiliPlus/pull/26)）。后来顺序改为点赞、评论、转发（带数量）、分享（只有图标），按钮变矮，通话时也不会被收进 ⋯ 菜单（[#33](https://github.com/ShionjiART/PiliPlus/pull/33)）
 - [x] Duo 上首页顶部的搜索栏、消息按钮和头像那一行去掉（都已在竖状态栏里），分区标签移到最上面（[#27](https://github.com/ShionjiART/PiliPlus/pull/27)）
 - [x] 展开竖屏时首页的头像、搜索栏和消息按钮放进顶部状态栏那一行（右边让开时间和 Wi-Fi），和 B 站官方客户端一样；往上滑时这一行连同状态栏一起收起，分区标签移到最上面，往下滑再出现（[#52](https://github.com/ShionjiART/PiliPlus/pull/52)）。后来这一行的位置和给时间、Wi-Fi 让出的宽度改用系统给的值，并修复合上时启动、展开后首页仍是旧样式（[#58](https://github.com/ShionjiART/PiliPlus/pull/58)）。#52 曾让直板 iPhone 首页上滑时顶栏画进灵动岛，已修复（[#60](https://github.com/ShionjiART/PiliPlus/pull/60)）。上下滑动时搜索栏一卡一卡、往回跳的问题也已修复：状态栏收起时不再让整个页面重新排版（[#62](https://github.com/ShionjiART/PiliPlus/pull/62)）
@@ -64,6 +64,8 @@
 - [x] 系统播放器：离线视频倍速最高 3 倍；「所有视频」模式下的普通画质视频，选了系统播放器达不到的倍速或开了超分辨率时改用内置播放器；「缓冲时长」对系统播放器生效；播放信息显示码流的实际格式和屏幕的 HDR 余量（[#64](https://github.com/ShionjiART/PiliPlus/pull/64)）
 - [x] 内置播放器播 HDR：杜比视界 8.4 不再过曝，Profile 5 自动改放 HDR 真彩；新增「内置播放器 HDR 色调映射」设置（[#64](https://github.com/ShionjiART/PiliPlus/pull/64)）
 - [x] 修复打开视频偶尔整块黑屏或有声音没画面（原版也有，见 [bggRGjQaUbCoE/PiliPlus#3246](https://github.com/bggRGjQaUbCoE/PiliPlus/issues/3246)）：被盖住或已关闭的视频页不再抢用播放器，初始化失败时显示封面可点击重试（[#16](https://github.com/ShionjiART/PiliPlus/pull/16)）
+
+- [x] 视频页左侧 48pt 宽边缘右滑返回：合上外屏单手操作时，系统 20pt 的触发区经常划不到，返回不灵；这里沿用系统同一套跟手转场（350ms、同一曲线、快甩与过半个屏的判定），只把可触发宽度放宽到 48pt（[#75](https://github.com/ShionjiArt/PiliPlus/pull/75)）
 
 ## 离线缓存
 

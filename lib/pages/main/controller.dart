@@ -38,11 +38,16 @@ class MainController extends GetxController
   RxBool? showBottomBar;
   late final bool hideBottomBar;
   late final barHideType = Pref.barHideType;
-  bool useBottomNav = true;
   // iPhone Duo：导航放在右侧系统状态栏中
   bool useStatusBarNav = false;
   // iOS 26+ iPhone：主导航由系统液态玻璃标签栏绘制
   bool useNativeTabBar = false;
+  bool isPortrait = true;
+
+  /// 页面是否按手机布局显示（首页顶部的搜索栏和头像等）。系统标签栏或竖状态栏
+  /// 接管导航时始终为真；否则开了侧边栏或横屏时为假
+  bool get useBottomNav =>
+      useNativeTabBar || useStatusBarNav || (!useSideBar && isPortrait);
 
   /// iPhone Duo 展开竖屏：状态栏在顶部右侧，首页把头像、搜索和消息放进状态栏
   /// 那一行，上滑时连同状态栏一起收起（见 [HomePage]）。值是系统给的这一行的
@@ -303,7 +308,7 @@ class MainController extends GetxController
     } else {
       Get.toSafe(
         const Material(
-          child: ViewSafeArea(
+          child: ViewSafeArea.horizontal(
             top: true,
             child: MinePage(showBackBtn: true),
           ),

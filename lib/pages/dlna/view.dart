@@ -124,7 +124,7 @@ class _DLNAPageState extends State<DLNAPage> {
           if (Platform.isIOS)
             SliverSafeArea(top: false, bottom: false, sliver: _buildAirPlay()),
           if (_isSearching) linearLoading,
-          ViewSliverSafeArea(sliver: _buildBody(colorScheme)),
+          ViewSliverSafeArea.all(sliver: _buildBody(colorScheme)),
         ],
       ),
     );

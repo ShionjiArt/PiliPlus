@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:PiliPlus/common/widgets/color_palette.dart';
 import 'package:PiliPlus/common/widgets/custom_toast.dart';
 import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
-import 'package:PiliPlus/common/widgets/emote_tooltip.dart'
+import 'package:PiliPlus/common/widgets/emote_tooltip_builder.dart'
     show enableEmoteTooltip;
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/pendant_avatar.dart';
@@ -95,7 +95,7 @@ List<SettingsModel> get styleSettings => [
       subtitle: '启用横屏布局与逻辑，平板、折叠屏等可开启；建议全屏方向设为【不改变当前方向】',
       leading: const Icon(Icons.phonelink_outlined),
       setKey: SettingBoxKey.horizontalScreen,
-      defaultVal: Pref.horizontalScreen,
+      defaultVal: GlobalData().horizontalScreen,
       onChanged: _onHorizontalScreenChanged,
     ),
   SwitchModel(
@@ -937,7 +937,9 @@ Widget _themeTrailing(ThemeData theme) {
   );
 }
 
-// 设置已在回调前写入，按生效后的值（含折叠屏自动模式）刷新方向
+// 设置已在回调前写入，按生效后的值（含折叠屏自动模式）刷新方向。iPhone 的
+// 三选一不传参数，其他平台的开关传入新值，两种都按 Pref 读。
+// GlobalData().horizontalScreen 直接读 Pref，不用再写入
 void _onHorizontalScreenChanged([bool? _]) {
   if (Pref.horizontalScreen) {
     fullMode();

@@ -5,13 +5,13 @@ class AppBarAni extends StatelessWidget {
   const AppBarAni({
     super.key,
     required this.child,
-    required this.controller,
+    required this.toolbarAnimCtr,
     required this.isTop,
     required this.removeSafeArea,
   });
 
   final Widget child;
-  final AnimationController controller;
+  final AnimationController toolbarAnimCtr;
   final bool isTop;
   final bool removeSafeArea;
 
@@ -48,7 +48,7 @@ class AppBarAni extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SlideTransition(
-      position: controller.drive(isTop ? _topPos : _bottomPos),
+      position: toolbarAnimCtr.drive(isTop ? _topPos : _bottomPos),
       child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: isTop ? _topDecoration : _bottomDecoration,
@@ -56,7 +56,7 @@ class AppBarAni extends StatelessWidget {
         // Layouts that pad the player for the side insets also remove them
         // from MediaQuery, so this only applies where the player spans them,
         // such as fullscreen or iPhone Duo's vertical status bar.
-        child: removeSafeArea ? child : ViewSafeArea(child: child),
+        child: removeSafeArea ? child : ViewSafeArea.horizontal(child: child),
       ),
     );
   }

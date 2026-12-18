@@ -74,8 +74,8 @@ void main() {
           child: SizedBox(
             width: windowWidth - inset,
             height: 600,
-            child: RailPageView(
-              children: const [SizedBox.expand(key: ValueKey(0))],
+            child: const RailPageView(
+              children: [SizedBox.expand(key: ValueKey(0))],
             ),
           ),
         ),

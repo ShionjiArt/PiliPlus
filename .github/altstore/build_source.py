@@ -6,8 +6,8 @@
 会核对这些信息，和安装包不一致就拒绝安装，所以不手写，每次都从安装包里读。
 
 由 .github/workflows/altstore.yml 在发布 Release 后运行，部署到 GitHub Pages。
-工作流每小时还会用 --changed-since-deploy 检查一次：Releases 或本脚本和线上部署时
-不一样（例如替换了安装包，这不会触发 Release 事件），才重新生成和部署。
+--changed-since-deploy 可以手动检查：Releases 或本脚本和线上部署时不一样
+（例如替换了安装包，这不会触发 Release 事件）时输出 true，这时手动运行工作流。
 也可以在本机运行，检查生成的结果（只用到 Python 标准库）：
 
     python3 .github/altstore/build_source.py --repo ShionjiArt/PiliPlus --out logs/altstore

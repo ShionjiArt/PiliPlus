@@ -15,6 +15,7 @@
  * along with PiliPlus.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:PiliPlus/utils/extension/size_ext.dart';
@@ -55,7 +56,12 @@ class _RenderVideoSheetLayout extends RenderProxyBox {
   void performLayout() {
     final constraints = this.constraints;
     size = constraints.biggest;
-    final isPortrait = size.isPortrait;
+    // iOS 按方向判断（同合并前的 MediaQuery.isPortraitOf）：这里的尺寸已扣掉
+    // 安全区，iPhone Duo 合上横屏时竖栏占去约 84pt，剩下不到 600，会被
+    // 600 的规则误判成竖屏，弹窗从右侧半屏变成底部铺满
+    final isPortrait = Platform.isIOS
+        ? size.height >= size.width
+        : size.isPortrait;
     final maxWidth = constraints.maxWidth;
     final maxHeight = constraints.maxHeight;
     final childWidth = isPortrait

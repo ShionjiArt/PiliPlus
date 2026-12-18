@@ -42,7 +42,6 @@ import 'package:PiliPlus/services/service_locator.dart'
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/colors.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
-import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
@@ -106,7 +105,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   late bool isPortrait;
 
   /// 实际宽高是否为竖屏，和 [LiveRoomLayout] 选 PP/PH/H 的依据一致。
-  /// 不受【横屏适配】影响，见 [isPortrait]
+  /// 不受【横屏适配】影响，[isPortrait] 也按它算
   late bool _isPortraitSize;
   late EdgeInsets padding;
 
@@ -141,10 +140,14 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     } else {
       padding = MediaQuery.viewPaddingOf(context);
     }
-    // iPhone Duo 自动模式下 GlobalData().horizontalScreen 跟着开合变，所以
-    // 不论它当前是什么都要依赖方向：开合、旋转后都会重新算 isPortrait
+    // 按实际方向算，不看【横屏适配】：iPhone Duo 内屏不遵守方向锁定，横屏适配
+    // 关掉时展开后也能横过来，这时 LiveRoomLayout 已经是横屏布局，
+    // isPortrait 也要跟着是横屏（同合并前）。开合、旋转后都会重新算
     _isPortraitSize = MediaQuery.isPortraitOf(context);
-    isPortrait = GlobalData().horizontalScreen ? _isPortraitSize : true;
+    isPortrait = _isPortraitSize;
+    // 全屏方向为【按屏幕长宽比】时 changeOrientation 要用，开合后比例会变
+    final size = MediaQuery.sizeOf(context);
+    plPlayerController.screenRatio = size.height / size.width;
     // 展开竖屏时标题栏在状态栏那一行里（iPhone Duo），按它的底边排版。
     // 去除安全区时标题栏不是 primary，不进状态栏那一行
     appBarTop = plPlayerController.removeSafeArea
@@ -325,6 +328,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         !plPlayerController.isDesktopPip) {
       liveController.fsSC.value = null;
     }
+    // 弹幕流按它决定全屏时是否显示醒目留言卡片（DmStreamMixin）
+    liveController.isFullScreen = isFullScreen;
     Widget player = Obx(
       () => LivePlayerLayout(
         scWidth: fullScreenSCWidth,
@@ -597,6 +602,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               ),
             ),
       leadingWidth: hideBackBtn ? null : 40,
+      // 返回键去掉后标题和左边留出间距（主题的 titleSpacing 是 0），
+      // 同补丁里隐藏自动返回键时的处理
+      titleSpacing: hideBackBtn ? NavigationToolbar.kMiddleSpacing : null,
       toolbarHeight: isFullScreen ? 0 : null,
       backgroundColor: Colors.transparent,
       title: isFullScreen ? null : Obx(_buildTitle),

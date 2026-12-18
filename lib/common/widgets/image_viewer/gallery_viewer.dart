@@ -211,7 +211,18 @@ class _GalleryViewerState extends State<GalleryViewer>
       _initHideSystemBar();
       if (_hideSystemBar) {
         tmpPadding = padding;
-        hideSystemBar();
+        final hidden = hideSystemBar();
+        if (Platform.isIOS) {
+          // iOS 的安全区由原生经 NativeSafeArea 提供，不经过 Flutter 的
+          // MediaQuery，隐藏状态栏不会触发 MyApp._builder 去清空 tmpPadding。
+          // 留着它会让之后某次重建按旧安全区排版并漏包 NativeSafeArea，
+          // 所以在这里隐藏完成后一帧清空
+          hidden?.whenComplete(
+            () => WidgetsBinding.instance.addPostFrameCallback(
+              (_) => tmpPadding = null,
+            ),
+          );
+        }
       }
     }
   }

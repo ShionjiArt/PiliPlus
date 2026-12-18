@@ -1308,14 +1308,18 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
     // VideoLayout 已经按 padding 让开了左右安全区（播放器右移 padding.left，
     // 右栏扣掉 padding.right），里面的播放器控件和右栏、简介不能再让一次。
-    // 全屏时播放器铺满整个屏幕，控件仍要自己避开安全区
-    Widget removeSidePadding(Widget child, {bool remove = true}) =>
-        MediaQuery.removePadding(
-          context: context,
-          removeLeft: remove,
-          removeRight: remove,
-          child: child,
-        );
+    // 全屏时播放器铺满整个屏幕，控件仍要自己避开安全区。
+    // 用 Builder 自己的 context 读 MediaQuery：这里是布局回调，
+    // VideoLayoutBuilder 在布局不变时（_isSameLayout）不会重跑它，用回调的
+    // context 会让里面拿着旧的 MediaQuery（例如全屏转 180° 后竖栏换了一侧）
+    Widget removeSidePadding(Widget child, {bool remove = true}) => Builder(
+      builder: (context) => MediaQuery.removePadding(
+        context: context,
+        removeLeft: remove,
+        removeRight: remove,
+        child: child,
+      ),
+    );
 
     return Obx(() {
       final isFullScreen = this.isFullScreen;

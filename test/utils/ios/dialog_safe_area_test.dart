@@ -116,6 +116,28 @@ void main() {
     expect(dialogRect(tester).center.dx, screen.width / 2);
   });
 
+  testWidgets('keeps the dialog state when the vertical bar hides or shows', (
+    tester,
+  ) async {
+    // 开合时竖状态栏会隐藏或恢复；对话框里有状态的内容（测速、输入框）
+    // 不能因此被重建
+    var created = 0;
+    await open(
+      tester,
+      content: _Stateful(onInit: () => created++),
+    );
+    expect(created, 1);
+    final state = tester.state(find.byType(_Stateful));
+
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    await tester.pumpAndSettle();
+    IOSNativeTabBar.verticalBarHidden.value = false;
+    await tester.pumpAndSettle();
+
+    expect(created, 1);
+    expect(tester.state(find.byType(_Stateful)), same(state));
+  });
+
   testWidgets('is unchanged on a normal iPhone', (tester) async {
     await open(
       tester,
@@ -174,4 +196,24 @@ void main() {
     expect(tester.getRect(find.byType(BottomSheet)).left, 84);
     expect(textInset(tester), 16);
   });
+}
+
+class _Stateful extends StatefulWidget {
+  const _Stateful({required this.onInit});
+
+  final VoidCallback onInit;
+
+  @override
+  State<_Stateful> createState() => _StatefulState();
+}
+
+class _StatefulState extends State<_Stateful> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(width: 200, height: 80);
 }

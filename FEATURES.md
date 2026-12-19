@@ -19,7 +19,7 @@
 - [x] 合上时播放器的锁定按钮、截图按钮和下面一排按钮也和进度条一样铺到竖栏上，不再空出一截（摄像头只在竖栏顶部，挡不到）；普通 iPhone 横屏时仍避开灵动岛（[#48](https://github.com/ShionjiART/PiliPlus/pull/48)）
 - [x] 视频页隐藏时间和 Wi-Fi，内容铺满竖状态栏的位置（合上和展开都是）
 - [x] 展开竖屏时视频页也隐藏顶部的时间和 Wi-Fi，播放器铺到屏幕最上面，不再留一条黑边，和合上、横屏时一致（[#52](https://github.com/ShionjiART/PiliPlus/pull/52)）
-- [x] 视频页的对话框（播放信息等）在整个屏幕里居中，不再往左上偏：竖状态栏隐藏时不再让开它，上下也留出相同的边距，较高的对话框不会碰到摄像头（[#48](https://github.com/ShionjiART/PiliPlus/pull/48)）。后来改为左右两边留出竖状态栏的宽度来避开摄像头，上下不再额外留空，和展开竖屏一样铺满；合上横屏时播放信息等对话框不再只显示两三行（[#71](https://github.com/ShionjiART/PiliPlus/pull/71)）
+- [x] 视频页的对话框（播放信息等）在整个屏幕里居中，不再往左上偏：竖状态栏隐藏时不再让开它，上下也留出相同的边距，较高的对话框不会碰到摄像头（[#48](https://github.com/ShionjiART/PiliPlus/pull/48)）。后来改为左右两边留出竖状态栏的宽度来避开摄像头，上下不再额外留空，和展开竖屏一样铺满；合上横屏时播放信息等对话框不再只显示两三行（[#71](https://github.com/ShionjiART/PiliPlus/pull/71)）。再后来修复开合时对话框被整个重建：测速结果、输入的文字不再丢失（[#80](https://github.com/ShionjiArt/PiliPlus/pull/80)）
 - [x] 展开后视频页右栏加宽，相关视频的 ⋮ 按钮不再被遮住
 - [x] 动态流合上时单列、展开时双列，不再因为合上状态启动就一直是单列（[#23](https://github.com/ShionjiART/PiliPlus/pull/23)）
 - [x] 保存评论和动态的图片不再比直板手机宽：最多 402pt，和普通 iPhone 一致（[#20](https://github.com/ShionjiART/PiliPlus/pull/20)）

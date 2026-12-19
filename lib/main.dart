@@ -37,6 +37,7 @@ import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:catcher_2/catcher_2.dart';
 import 'package:collection/collection.dart';
 import 'package:dynamic_color/dynamic_color.dart' show DynamicColorPlugin;
@@ -109,6 +110,7 @@ void main() async {
   ScaledWidgetsFlutterBinding.instance.scaleFactor = Pref.uiScale;
   // 后台加载 CDN 节点表，设置页第一次打开就能显示节点名
   CdnNodeStore.preload();
+  await VideoUtils.migrateStoredAkamaiNode();
   await Future.wait([
     _initDownPath(),
     _initTmpPath(),

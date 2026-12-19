@@ -299,6 +299,9 @@ Future<void> _showLiveCDNDialog(
             keyboardType: TextInputType.url,
             autocorrect: false,
             enableSuggestions: false,
+            // 关掉「智能标点」，否则节点里的 `--` 会被换成破折号
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
             onChanged: (value) => host = value,
           ),
           const SizedBox(height: 4),

@@ -6,6 +6,7 @@ import 'package:PiliPlus/pages/setting/widgets/cdn_select_dialog.dart';
 import 'package:PiliPlus/utils/cdn_node_store.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +42,18 @@ Future<void> _setView(WidgetTester tester, Size size) async {
 
 VoidCallback? _confirmOf(WidgetTester tester) =>
     tester.widget<TextButton>(find.widgetWithText(TextButton, '确定')).onPressed;
+
+InputDecoration _decorationOf(WidgetTester tester) =>
+    tester.widget<TextField>(find.byType(TextField)).decoration!;
+
+Future<void> _openInput(WidgetTester tester) async {
+  await _setView(tester, const Size(466, 678));
+  await tester.pumpWidget(_app(const CdnSelectDialog()));
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('手动输入'));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -105,17 +118,15 @@ void main() {
   }
 
   testWidgets('手动输入：URL 键盘、非法输入不能确定、Akamai 提示', (tester) async {
-    await _setView(tester, const Size(466, 678));
-    await tester.pumpWidget(_app(const CdnSelectDialog()));
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('手动输入'));
-    await tester.pumpAndSettle();
+    await _openInput(tester);
 
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.keyboardType, TextInputType.url);
     expect(field.autocorrect, isFalse);
     expect(field.enableSuggestions, isFalse);
+    // 「智能标点」会把节点里的 `--` 换成破折号
+    expect(field.smartDashesType, SmartDashesType.disabled);
+    expect(field.smartQuotesType, SmartQuotesType.disabled);
 
     // 空输入不报错，但不能确定
     expect(_confirmOf(tester), isNull);
@@ -148,6 +159,81 @@ void main() {
     expect(find.textContaining('Akamai'), findsWidgets);
   });
 
+  testWidgets('手动输入：打字途中只提示一定不对的字符', (tester) async {
+    await _openInput(tester);
+    const helper = '填写 B 站视频节点的域名，也可以粘贴整条视频链接';
+
+    // 一个字一个字地输入：还没输完时不报错，说明文字一直在
+    for (var i = 1; i <= _node.length; i++) {
+      await tester.enterText(find.byType(TextField), _node.substring(0, i));
+      await tester.pump();
+      final decoration = _decorationOf(tester);
+      expect(decoration.errorText, isNull, reason: _node.substring(0, i));
+      if (i < _node.length) {
+        expect(decoration.helperText, helper);
+        expect(_confirmOf(tester), isNull);
+      }
+    }
+    expect(_confirmOf(tester), isNotNull);
+
+    // 一定不对的字符马上提示
+    await tester.enterText(find.byType(TextField), 'cn-sh');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'cn-sh ');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'cn-sh c');
+    await tester.pump();
+    expect(_decorationOf(tester).errorText, '域名里不能有空格');
+
+    // 没输完就按完成键：显示完整的错误
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'c');
+    await tester.pump();
+    expect(_decorationOf(tester).errorText, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(
+      _decorationOf(tester).errorText,
+      VideoUtils.customCDNHostError('c'),
+    );
+    expect(find.byType(TextField), findsOneWidget);
+
+    // 清空后重新输入，又回到只提示一定不对的字符
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'c');
+    await tester.pump();
+    expect(_decorationOf(tester).errorText, isNull);
+  });
+
+  testWidgets('节点对话框：用着内置选项时选中列表里对应的那一行', (tester) async {
+    await _setView(tester, const Size(466, 678));
+    VideoUtils.cdnService = CDNService.cosov;
+    await tester.pumpWidget(_app(const CdnNodeDialog()));
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final region = CdnNodeStore.regionOf(CDNService.cosov.host!)!;
+    expect(find.text(CdnNodeStore.regionLabel(region)), findsOneWidget);
+    final row = tester.widget<M3eOptionItem>(
+      find.ancestor(
+        of: find.text(CDNService.cosov.host!),
+        matching: find.byType(M3eOptionItem),
+      ),
+    );
+    expect(row.selected, isTrue);
+    expect(
+      tester
+          .widgetList<M3eOptionItem>(find.byType(M3eOptionItem))
+          .where((item) => item.selected),
+      hasLength(1),
+    );
+  });
+
   testWidgets('节点对话框：合上横屏能看到「更新列表」', (tester) async {
     await _setView(tester, const Size(678, 466));
     VideoUtils.cdnService = CDNService.akamai;
@@ -164,6 +250,93 @@ void main() {
       tester.getRect(find.text('更新列表')).bottom,
       lessThanOrEqualTo(466),
     );
+  });
+
+  group('保存 CDN 选择', () {
+    setUp(() async {
+      await GStorage.setting.delete(SettingBoxKey.customCDNUrl);
+      await GStorage.setting.put(SettingBoxKey.CDNService, CDNService.ali.name);
+    });
+
+    bool hasStoredNode() =>
+        GStorage.setting.containsKey(SettingBoxKey.customCDNUrl);
+
+    test('普通节点存成自定义节点', () async {
+      await VideoUtils.applyCustomCDNSelection('https://$_node/x');
+      expect(VideoUtils.customCDNUrl, _node);
+      expect(VideoUtils.activeCustomHost, _node);
+      expect(GStorage.setting.get(SettingBoxKey.customCDNUrl), _node);
+      expect(VideoUtils.cdnService, CDNService.ali);
+    });
+
+    test('Akamai 节点改成内置的 Akamai 选项', () async {
+      await VideoUtils.applyCustomCDNSelection(_node);
+      await VideoUtils.applyCustomCDNSelection(VideoUtils.akamaiHost);
+      expect(VideoUtils.cdnService, CDNService.akamai);
+      expect(VideoUtils.customCDNUrl, isNull);
+      expect(
+        GStorage.setting.get(SettingBoxKey.CDNService),
+        CDNService.akamai.name,
+      );
+      expect(hasStoredNode(), isFalse);
+    });
+
+    test('选内置 CDN 会清掉自定义节点', () async {
+      await VideoUtils.applyCustomCDNSelection(_node);
+      expect(
+        await saveCdnSelectResult(const CdnBuiltinResult(CDNService.cos)),
+        contains(CDNService.cos.desc),
+      );
+      expect(VideoUtils.cdnService, CDNService.cos);
+      expect(VideoUtils.customCDNUrl, isNull);
+      expect(GStorage.setting.get(SettingBoxKey.CDNService), 'cos');
+      expect(hasStoredNode(), isFalse);
+    });
+
+    test('从列表选 Akamai 节点提示改用内置选项', () async {
+      expect(
+        await saveCdnSelectResult(
+          const CdnCustomResult(VideoUtils.akamaiHost),
+        ),
+        contains('内置'),
+      );
+      expect(VideoUtils.cdnService, CDNService.akamai);
+      expect(hasStoredNode(), isFalse);
+    });
+
+    test('不合法的输入不改动设置', () async {
+      await VideoUtils.applyCustomCDNSelection(_node);
+      // debug 下用 assert 提醒调用方先校验
+      await expectLater(
+        VideoUtils.applyCustomCDNSelection('evil@example.com'),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(VideoUtils.customCDNUrl, _node);
+      expect(GStorage.setting.get(SettingBoxKey.customCDNUrl), _node);
+      expect(VideoUtils.cdnService, CDNService.ali);
+    });
+
+    test('启动时把存成自定义节点的 Akamai 改成内置选项', () async {
+      await GStorage.setting.put(
+        SettingBoxKey.customCDNUrl,
+        'UPOS-HZ-MirrorAkam.Akamaized.net',
+      );
+      VideoUtils.customCDNUrl = Pref.customCDNUrl;
+      await VideoUtils.migrateStoredAkamaiNode();
+      expect(VideoUtils.cdnService, CDNService.akamai);
+      expect(VideoUtils.customCDNUrl, isNull);
+      expect(VideoUtils.effectiveCdnDesc(), CDNService.akamai.desc);
+      expect(hasStoredNode(), isFalse);
+    });
+
+    test('启动时其他节点保持不变', () async {
+      await GStorage.setting.put(SettingBoxKey.customCDNUrl, _node);
+      VideoUtils.customCDNUrl = Pref.customCDNUrl;
+      await VideoUtils.migrateStoredAkamaiNode();
+      expect(VideoUtils.cdnService, CDNService.ali);
+      expect(VideoUtils.customCDNUrl, _node);
+      expect(GStorage.setting.get(SettingBoxKey.customCDNUrl), _node);
+    });
   });
 
   test('测速错误显示为中文短句', () {

@@ -126,6 +126,60 @@ void main() {
       VideoUtils.customCDNUrl = _node;
       expect(_host(VideoUtils.getCdnUrl([_mcdnTf, _cosov])), _node);
     });
+
+    group('that cannot take any URL falls back to the built-in option', () {
+      const ipUpgcxcode =
+          'http://1.2.3.4:4483/upgcxcode/01/video.m4s?os=bcache&upsig=ip-sig';
+      const mcdnNet =
+          'https://xy1x2x3x4xy.mcdn.bilivideo.net:4483/upgcxcode/01/video.m4s'
+          '?os=mcdn&upsig=mcdn-net-sig';
+      const blocked =
+          'https://data.bilivideo.com/upgcxcode/01/video.m4s?upsig=data-sig';
+
+      test('Akamai and base URL keep the signed URL as it is', () {
+        VideoUtils.customCDNUrl = _node;
+        for (final service in [CDNService.akamai, CDNService.baseUrl]) {
+          VideoUtils.cdnService = service;
+          for (final url in [ipUpgcxcode, mcdnNet, blocked, _szbdyd]) {
+            expect(VideoUtils.getCdnUrl([url]), url, reason: '$service $url');
+          }
+        }
+      });
+
+      test('every option gives the same URL as without a node', () {
+        const urlSets = [
+          [ipUpgcxcode],
+          [mcdnNet],
+          [blocked],
+          [_szbdyd],
+          [_mcdnTf, ipUpgcxcode],
+          [ipUpgcxcode, _mcdnTf],
+          [_unknown, mcdnNet],
+          [_mcdnIp, _szbdyd],
+        ];
+        for (final service in CDNService.values) {
+          for (final disableAudio in [false, true]) {
+            for (final isAudio in [false, true]) {
+              for (final urls in urlSets) {
+                VideoUtils.cdnService = service;
+                VideoUtils.disableAudioCDN = disableAudio;
+                VideoUtils.customCDNUrl = _node;
+                expect(
+                  VideoUtils.getCdnUrl(urls, isAudio: isAudio),
+                  _legacyGetCdnUrl(
+                    urls,
+                    service,
+                    disableAudio,
+                    isAudio: isAudio,
+                  ),
+                  reason: '$service audio=$isAudio disable=$disableAudio $urls',
+                );
+              }
+            }
+          }
+        }
+      });
+    });
   });
 
   group('explicit customHost', () {
@@ -249,6 +303,51 @@ void main() {
     test('gives no error for a valid host', () {
       expect(VideoUtils.customCDNHostError(_node), isNull);
       expect(VideoUtils.customCDNHostError('https://$_node/x'), isNull);
+    });
+
+    test('turns smart dashes back into two hyphens', () {
+      const gotcha = 'c0--cn-gotcha01.bilivideo.com';
+      expect(
+        VideoUtils.normalizeCustomCDNHost('c0\u2014cn-gotcha01.bilivideo.com'),
+        gotcha,
+      );
+      expect(
+        VideoUtils.normalizeCustomCDNHost('c0\u2013cn-gotcha01.bilivideo.com'),
+        gotcha,
+      );
+    });
+
+    test('definiteOnly keeps only errors that more typing cannot fix', () {
+      // Still being typed: no error yet.
+      for (final partial in [
+        'c',
+        'cn-sh-ct-01-01',
+        'cn-sh-ct-01-01.bilivideo.co',
+        'https:',
+        'https://',
+      ]) {
+        expect(VideoUtils.customCDNHostError(partial), isNotNull);
+        expect(
+          VideoUtils.customCDNHostError(partial, definiteOnly: true),
+          isNull,
+          reason: partial,
+        );
+      }
+      // Wrong whatever comes next.
+      for (final bad in [
+        'cn sh',
+        '节点',
+        'a@b',
+        'x[',
+        '$_node:8',
+        'ftp://$_node',
+      ]) {
+        expect(
+          VideoUtils.customCDNHostError(bad, definiteOnly: true),
+          isNotNull,
+          reason: bad,
+        );
+      }
     });
   });
 

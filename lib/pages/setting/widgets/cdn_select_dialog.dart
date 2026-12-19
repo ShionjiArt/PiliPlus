@@ -38,34 +38,34 @@ final class CdnClearCustomResult extends CdnSelectResult {
   const CdnClearCustomResult();
 }
 
-/// 保存 CDN 选择的唯一入口。自定义节点的保存和清除都交给
-/// [VideoUtils.applyCustomCDNSelection]（选 Akamai 节点时它会改成内置的 Akamai
-/// 选项），这里只负责内置 CDN 选项和提示。
+/// 保存 CDN 选择并提示用户。
 Future<void> applyCdnSelectResult(
   CdnSelectResult result, {
   String toastSuffix = '',
 }) async {
+  final message = await saveCdnSelectResult(result);
+  SmartDialog.showToast('$message$toastSuffix');
+}
+
+/// 保存 CDN 选择的唯一入口，返回给用户看的提示。自定义节点的保存和清除都交给
+/// [VideoUtils.applyCustomCDNSelection]（选 Akamai 节点时它会改成内置的 Akamai
+/// 选项），这里只负责内置 CDN 选项。
+Future<String> saveCdnSelectResult(CdnSelectResult result) async {
   switch (result) {
     case CdnBuiltinResult(:final service):
       VideoUtils.cdnService = service;
       await GStorage.setting.put(SettingBoxKey.CDNService, service.name);
       await VideoUtils.applyCustomCDNSelection(null);
-      SmartDialog.showToast('已设置为 ${service.desc}$toastSuffix');
+      return '已设置为 ${service.desc}';
     case CdnCustomResult(:final host):
       await VideoUtils.applyCustomCDNSelection(host);
       if (VideoUtils.isAkamaiHost(host)) {
-        SmartDialog.showToast(
-          '已改用内置的 ${CDNService.akamai.desc}$toastSuffix',
-        );
-      } else {
-        final label = CdnNodeStore.labelOf(host) ?? host;
-        SmartDialog.showToast('已设置节点：$label$toastSuffix');
+        return '已改用内置的 ${CDNService.akamai.desc}';
       }
+      return '已设置节点：${CdnNodeStore.labelOf(host) ?? host}';
     case CdnClearCustomResult():
       await VideoUtils.applyCustomCDNSelection(null);
-      SmartDialog.showToast(
-        '已清除自定义节点，改用 ${VideoUtils.cdnService.desc}$toastSuffix',
-      );
+      return '已清除自定义节点，改用 ${VideoUtils.cdnService.desc}';
   }
 }
 
@@ -597,9 +597,22 @@ class _CdnInputDialog extends StatefulWidget {
 }
 
 class _CdnInputDialogState extends State<_CdnInputDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.initialValue ?? '',
-  );
+  late final TextEditingController _controller;
+
+  /// 上一次的输入，用来认出一次粘贴进来的整段文字
+  late String _lastText;
+
+  /// 格式、域名不对的错误先不显示（可能只是还没输完），等按了键盘上的完成键，
+  /// 或者一次粘贴进来整段文字时再显示。空格、中文、@、端口这类一定不对的
+  /// 字符，打字时马上提示。
+  bool _showAllErrors = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastText = widget.initialValue ?? '';
+    _controller = TextEditingController(text: _lastText);
+  }
 
   @override
   void dispose() {
@@ -607,10 +620,22 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
     super.dispose();
   }
 
+  void _onChanged(String text) {
+    final pasted = text.length - _lastText.length > 1;
+    _lastText = text;
+    if (text.trim().isEmpty) {
+      if (_showAllErrors) setState(() => _showAllErrors = false);
+    } else if (pasted && !_showAllErrors) {
+      setState(() => _showAllErrors = true);
+    }
+  }
+
   void _onConfirm() {
     final host = VideoUtils.normalizeCustomCDNHost(_controller.text);
     if (host != null) {
       Navigator.pop(context, host);
+    } else if (_controller.text.trim().isNotEmpty) {
+      setState(() => _showAllErrors = true);
     }
   }
 
@@ -640,16 +665,20 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
           // 还没输入时不提示错误，只让「确定」不可点
           final error = text.trim().isEmpty
               ? null
-              : VideoUtils.customCDNHostError(text);
-          final host = error == null
-              ? VideoUtils.normalizeCustomCDNHost(text)
-              : null;
+              : VideoUtils.customCDNHostError(
+                  text,
+                  definiteOnly: !_showAllErrors,
+                );
+          final host = VideoUtils.normalizeCustomCDNHost(text);
           return TextField(
             controller: _controller,
             autofocus: true,
             keyboardType: TextInputType.url,
             autocorrect: false,
             enableSuggestions: false,
+            // 关掉「智能标点」，否则节点里的 `--` 会被换成破折号
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
             textInputAction: TextInputAction.done,
             decoration: InputDecoration(
               hintText: 'upos-sz-mirrorali.bilivideo.com',
@@ -660,6 +689,7 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
               errorText: error,
               errorMaxLines: 3,
             ),
+            onChanged: _onChanged,
             onSubmitted: (_) => _onConfirm(),
           );
         },

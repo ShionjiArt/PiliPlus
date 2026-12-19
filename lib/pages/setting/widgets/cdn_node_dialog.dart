@@ -45,10 +45,8 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
     if (VideoUtils.activeCustomHost case final custom?) {
       return custom;
     }
-    // 列表里的 Akamai 节点就是内置的 Akamai 选项
-    return VideoUtils.cdnService == CDNService.akamai
-        ? VideoUtils.akamaiHost
-        : null;
+    // 列表里也有内置选项的域名（ali、cos、Akamai 等），用着内置选项时选中那一行
+    return VideoUtils.cdnService.host;
   }
 
   @override

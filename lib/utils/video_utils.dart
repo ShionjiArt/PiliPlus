@@ -71,51 +71,63 @@ abstract final class VideoUtils {
   static final _whitespaceRegex = RegExp(r'\s');
   static final _numericLabelRegex = RegExp(r'^\d+$');
 
+  // iOS「智能标点」会把连着输入的 `--` 换成破折号；节点里只会是两个连字符
+  static final _smartDashRegex = RegExp('[\u2013\u2014]');
+
   /// 把用户输入（纯域名或整条链接）解析成小写域名；不行时给出中文原因。
-  static ({String? host, String? error}) _parseCustomHost(String? value) {
-    final trimmed = value?.trim() ?? '';
+  /// [definite] 表示这个错误继续往后输入也改不好（空格、中文、@、端口等），
+  /// 打字途中可以马上提示；其余的（格式、域名不在白名单）可能只是还没输完。
+  static ({String? host, String? error, bool definite}) _parseCustomHost(
+    String? value,
+  ) {
+    ({String? host, String? error, bool definite}) fail(
+      String error, {
+      bool definite = false,
+    }) => (host: null, error: error, definite: definite);
+
+    final trimmed = value?.trim().replaceAll(_smartDashRegex, '--') ?? '';
     if (trimmed.isEmpty) {
-      return (host: null, error: '请输入节点域名');
+      return fail('请输入节点域名');
     }
     if (_whitespaceRegex.hasMatch(trimmed)) {
-      return (host: null, error: '域名里不能有空格');
+      return fail('域名里不能有空格', definite: true);
     }
     if (trimmed.codeUnits.any((c) => c > 0x7e)) {
-      return (host: null, error: '只支持英文域名，不能有中文或全角字符');
+      return fail('只支持英文域名，不能有中文或全角字符', definite: true);
     }
     if (trimmed.contains('[') || trimmed.contains(']')) {
-      return (host: null, error: '不支持 IP 地址，请填写节点域名');
+      return fail('不支持 IP 地址，请填写节点域名', definite: true);
     }
     final hasScheme = trimmed.contains('://');
     final uri = Uri.tryParse(hasScheme ? trimmed : 'https://$trimmed');
     if (uri == null || uri.host.isEmpty) {
-      return (host: null, error: '域名格式不正确');
+      return fail('域名格式不正确');
     }
     if (uri.scheme != 'https' && uri.scheme != 'http') {
-      return (host: null, error: '只支持 http 或 https 链接');
+      return fail('只支持 http 或 https 链接', definite: true);
     }
     if (uri.userInfo.isNotEmpty) {
-      return (host: null, error: '不能包含用户名或 @');
+      return fail('不能包含用户名或 @', definite: true);
     }
     if (uri.hasPort) {
-      return (host: null, error: '不支持端口号，请只填写域名');
+      return fail('不支持端口号，请只填写域名', definite: true);
     }
     var host = uri.host.toLowerCase();
     if (host.endsWith('.')) {
       host = host.substring(0, host.length - 1);
     }
     if (host.length > 253 || !_hostnameRegex.hasMatch(host)) {
-      return (host: null, error: '域名格式不正确');
+      return fail('域名格式不正确');
     }
     if (_numericLabelRegex.hasMatch(
       host.substring(host.lastIndexOf('.') + 1),
     )) {
-      return (host: null, error: '不支持 IP 地址，请填写节点域名');
+      return fail('不支持 IP 地址，请填写节点域名');
     }
     if (!CdnNodeStore.isValidNodeHost(host)) {
-      return (host: null, error: '只能填写 B 站的视频节点，例如 xxx.bilivideo.com');
+      return fail('只能填写 B 站的视频节点，例如 xxx.bilivideo.com');
     }
-    return (host: host, error: null);
+    return (host: host, error: null, definite: false);
   }
 
   /// 把输入整理成小写的纯域名：可以直接粘贴整条视频链接，会取出其中的域名。
@@ -123,9 +135,15 @@ abstract final class VideoUtils {
   static String? normalizeCustomCDNHost(String? value) =>
       _parseCustomHost(value).host;
 
-  /// 输入不能用时的中文原因，可以用时返回 null。
-  static String? customCDNHostError(String? value) =>
-      _parseCustomHost(value).error;
+  /// 输入不能用时的中文原因，可以用时返回 null。[definiteOnly] 为 true 时
+  /// 只返回继续输入也改不好的错误，供输入框打字途中提示。
+  static String? customCDNHostError(
+    String? value, {
+    bool definiteOnly = false,
+  }) {
+    final result = _parseCustomHost(value);
+    return !definiteOnly || result.definite ? result.error : null;
+  }
 
   /// 保存 CDN 节点选择的唯一入口：写存储并更新静态变量。
   /// - null：清除自定义节点；
@@ -158,6 +176,15 @@ abstract final class VideoUtils {
     customCDNUrl = normalized;
     _resetCustomHostCache();
     await GStorage.setting.put(SettingBoxKey.customCDNUrl, normalized);
+  }
+
+  /// 启动时调用：早期测试包或导入的设置里，Akamai 节点可能被存成了自定义节点。
+  /// 改成内置的 Akamai 选项，界面显示和实际播放就只有一种表示。
+  static Future<void> migrateStoredAkamaiNode() async {
+    final host = normalizeCustomCDNHost(Pref.customCDNUrl);
+    if (host != null && isAkamaiHost(host)) {
+      await applyCustomCDNSelection(host);
+    }
   }
 
   static String? _cachedRaw;
@@ -212,7 +239,8 @@ abstract final class VideoUtils {
   /// `defaultCDNService: CDNService.backupUrl` 测的就是这个节点本身。没传时按
   /// [applyCustomCDN] 决定是否用全局自定义节点。自定义节点只替换普通镜像，
   /// 带 Akamai 签名的地址、mcdn 中转地址不会被换。自定义节点是 Akamai 节点时
-  /// 按内置的 Akamai 选项处理。没有自定义节点时结果和原来完全一样。
+  /// 按内置的 Akamai 选项处理。没有自定义节点时结果和原来完全一样；节点哪条
+  /// 地址都换不了时也按原来的规则选，只是有 Akamai 签名的地址时原样用它。
   static String getCdnUrl(
     Iterable<String> urls, {
     CDNService? defaultCDNService,
@@ -307,13 +335,24 @@ abstract final class VideoUtils {
 
     if (mcdnUpgcxcode != null) {
       final uri = Uri.parse(mcdnUpgcxcode);
-      if (host != null && _isReplaceableMediaHost(uri.host)) {
-        return uri.replace(host: host).toString();
-      }
-      if (host == null || akamaiSigned == null) {
+      if (host == null) {
         return uri
             .replace(host: defaultCDNService.host ?? CDNService.ali.host)
             .toString();
+      }
+      if (_isReplaceableMediaHost(uri.host)) {
+        return uri.replace(host: host).toString();
+      }
+      if (akamaiSigned == null) {
+        // 节点用不上（IP、mcdn 等地址）：按没设节点时的规则选，不能把别家签名的
+        // 地址挪到 Akamai 等域名上。走到这里 defaultCDNService 一定是原来的选项，
+        // 只有节点是 Akamai 时才会改它，而那时 host 已经是 null。
+        return getCdnUrl(
+          urls,
+          defaultCDNService: defaultCDNService,
+          applyCustomCDN: false,
+          isAudio: isAudio,
+        );
       }
     }
     if (akamaiSigned != null) {

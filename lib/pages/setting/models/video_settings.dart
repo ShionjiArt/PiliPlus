@@ -296,6 +296,9 @@ Future<void> _showLiveCDNDialog(
           TextFormField(
             initialValue: host,
             autofocus: true,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            enableSuggestions: false,
             onChanged: (value) => host = value,
           ),
           const SizedBox(height: 4),

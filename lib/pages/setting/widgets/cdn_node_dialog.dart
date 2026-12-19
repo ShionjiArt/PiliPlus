@@ -1,13 +1,14 @@
 import 'package:PiliPlus/common/widgets/flutter/popup_menu.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/m3e_loading_indicator.dart';
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/pages/setting/widgets/cdn_select_dialog.dart';
 import 'package:PiliPlus/utils/cdn_node_store.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
-import 'package:material_ui/material_ui.dart' hide PopupMenuItem;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 二级对话框：按地区浏览 CDN 节点，返回选中的 host
 class CdnNodeDialog extends StatefulWidget {
@@ -30,6 +31,10 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
   CdnSpeedTester? _tester;
   final Map<String, ValueNotifier<String?>> _speedResults = {};
   bool _refreshing = false;
+  bool _disposed = false;
+
+  /// 节点测速一个接一个地跑，同时测几个会互相抢带宽，结果不准
+  Future<void> _testQueue = Future.value();
 
   String? get _currentHost {
     if (widget.isLive) {
@@ -37,11 +42,18 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
       final host = url == null ? null : Uri.tryParse(url)?.host;
       return host == null || host.isEmpty ? null : host;
     }
-    return VideoUtils.customCDNUrl;
+    if (VideoUtils.activeCustomHost case final custom?) {
+      return custom;
+    }
+    // 列表里的 Akamai 节点就是内置的 Akamai 选项
+    return VideoUtils.cdnService == CDNService.akamai
+        ? VideoUtils.akamaiHost
+        : null;
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _tester?.dispose();
     for (final notifier in _speedResults.values) {
       notifier.dispose();
@@ -67,24 +79,39 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
     GStorage.localCache.put(LocalCacheKey.cdnNodeRegion, region);
   }
 
-  Future<void> _testNode(String host) async {
+  /// 测这个节点本身：显式传入的节点优先于当前的 CDN 设置，备用 URL 作底。
+  /// Akamai 节点由 [VideoUtils.getCdnUrl] 按内置的 Akamai 选项取带签名的地址，
+  /// 和选中后实际播放时一致
+  String _speedTestUrl(Iterable<String> urls, String host) =>
+      VideoUtils.getCdnUrl(
+        urls,
+        defaultCDNService: CDNService.backupUrl,
+        customHost: host,
+      );
+
+  void _testNode(String host) {
     final notifier = _speedResults[host]!;
     if (notifier.value == '') {
       return;
     }
     notifier.value = '';
-    String result;
+    _testQueue = _testQueue.then((_) => _runTest(host, notifier));
+  }
+
+  Future<void> _runTest(String host, ValueNotifier<String?> notifier) async {
+    if (_disposed) return;
+    String? result;
     try {
       final tester = _tester ??= CdnSpeedTester(sample: widget.sample);
       final sample = await tester.getSample();
-      final url = VideoUtils.getCdnUrl(sample.playUrls, customHost: host);
-      result = await tester.measure(url);
-    } catch (e) {
-      result = '测速失败';
+      if (_disposed) return;
+      result = await tester.measure(_speedTestUrl(sample.playUrls, host));
+    } catch (_) {
+      result = '获取视频失败';
     }
-    if (mounted) {
-      notifier.value = result;
-    }
+    // 关闭对话框时被取消的测速不再更新
+    if (_disposed || result == null) return;
+    notifier.value = result;
   }
 
   Future<void> _refresh() async {
@@ -120,24 +147,50 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
           );
         }
         if (value.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(8),
-            child: SizedBox.square(
-              dimension: 20,
-              child: M3ELoadingIndicator(),
+          return Semantics(
+            label: '正在测速',
+            child: const Padding(
+              padding: EdgeInsets.all(8),
+              child: SizedBox.square(
+                dimension: 20,
+                child: M3ELoadingIndicator(),
+              ),
             ),
           );
         }
-        return GestureDetector(
-          onTap: () => _testNode(host),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 96),
-            child: Text(
-              value,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-              style: const TextStyle(fontSize: 11),
+        final colorScheme = ColorScheme.of(context);
+        final failed = !value.endsWith('MB/s');
+        return Semantics(
+          button: true,
+          label: '测速结果 $value',
+          hint: '点按重新测速',
+          excludeSemantics: true,
+          child: InkWell(
+            borderRadius: const BorderRadius.all(Radius.circular(8)),
+            onTap: () => _testNode(host),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: 96,
+                minHeight: 36,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Text(
+                    value,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: failed ? colorScheme.error : null,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         );
@@ -191,7 +244,7 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
             );
           }
           final nodes = CdnNodeStore.nodesOrNull ?? snapshot.data;
-          if (nodes == null) {
+          if (nodes == null || nodes.isEmpty) {
             return const SizedBox(
               height: 80,
               child: Center(child: Text('节点列表加载失败')),
@@ -205,6 +258,9 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
           final hosts = nodes[region]!;
           final currentHost = _currentHost;
           final updateTime = CdnNodeStore.updateTime;
+          final secondaryStyle = textTheme.bodySmall!.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          );
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -212,34 +268,39 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: Row(
                   children: [
-                    PopupMenuButton<String>(
-                      initialValue: region,
-                      onSelected: _selectRegion,
-                      itemBuilder: (context) => [
-                        for (final item in regions)
-                          CustomPopupMenuItem(
-                            value: item,
-                            child: Text(item),
+                    Flexible(
+                      child: PopupMenuButton<String>(
+                        tooltip: '选择地区',
+                        initialValue: region,
+                        onSelected: _selectRegion,
+                        itemBuilder: (context) => [
+                          for (final item in regions)
+                            CustomPopupMenuItem(
+                              value: item,
+                              child: Text(CdnNodeStore.regionLabel(item)),
+                            ),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  CdnNodeStore.regionLabel(region),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.labelLarge,
+                                ),
+                              ),
+                              const Icon(Icons.arrow_drop_down, size: 20),
+                            ],
                           ),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(region, style: textTheme.labelLarge),
-                            const Icon(Icons.arrow_drop_down, size: 20),
-                          ],
                         ),
                       ),
                     ),
-                    const Spacer(),
-                    Text(
-                      '${hosts.length} 个节点',
-                      style: textTheme.bodySmall!.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                    const SizedBox(width: 8),
+                    Text('${hosts.length} 个节点', style: secondaryStyle),
                   ],
                 ),
               ),
@@ -254,10 +315,18 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                   itemCount: hosts.length,
                   itemBuilder: (context, index) {
                     final host = hosts[index];
+                    final isAkamai =
+                        !widget.isLive && VideoUtils.isAkamaiHost(host);
                     return M3eOptionItem(
                       selected: host == currentHost,
                       selectionControl: true,
-                      title: Text(CdnNodeStore.nodeTitleOf(host)),
+                      title: Text(
+                        isAkamai
+                            ? 'Akamai（使用内置选项）'
+                            : CdnNodeStore.nodeTitleOf(host),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       subtitle: Text(
                         host,
                         maxLines: 1,
@@ -271,22 +340,35 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
               ),
               const SizedBox(height: 8),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.only(left: 8),
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        updateTime == null
-                            ? '内置快照，可在线更新'
-                            : '更新于 ${_formatTime(updateTime)}',
-                        style: textTheme.bodySmall!.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            updateTime == null
+                                ? '内置快照，可在线更新'
+                                : '更新于 ${_formatTime(updateTime)}',
+                            style: secondaryStyle,
+                          ),
+                          Text(
+                            CdnNodeStore.sourceLabel,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelSmall!.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    const SizedBox(width: 4),
                     if (_refreshing)
                       const Padding(
-                        padding: EdgeInsets.all(8),
+                        padding: EdgeInsets.all(12),
                         child: SizedBox.square(
                           dimension: 18,
                           child: M3ELoadingIndicator(),

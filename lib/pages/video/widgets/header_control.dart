@@ -408,17 +408,22 @@ class HeaderControlState extends State<HeaderControl>
                     ),
                     onTap: () async {
                       Get.back();
+                      // 用页面的 context，不用正在关闭的设置面板的。对话框
+                      // 走 DialogRoute，竖状态栏隐藏时由
+                      // IOSNativeTabBar.dialogSafeArea 在整个屏幕里居中
+                      if (!mounted) return;
                       final result = await showDialog<CdnSelectResult>(
-                        context: context,
+                        context: this.context,
                         builder: (context) => CdnSelectDialog(
                           sample: videoInfo.dash?.video?.firstOrNull,
                         ),
                       );
-                      if (result != null) {
-                        await applyCdnSelectResult(
-                          result,
-                          toastSuffix: '，正在重载视频',
-                        );
+                      if (result == null) return;
+                      await applyCdnSelectResult(
+                        result,
+                        toastSuffix: mounted ? '，正在重载视频' : '',
+                      );
+                      if (mounted) {
                         videoDetailCtr.queryVideoUrl(fromReset: true);
                       }
                     },

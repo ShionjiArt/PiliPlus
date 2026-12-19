@@ -1,3 +1,6 @@
+import 'dart:async' show Timer;
+import 'dart:io' show HandshakeException, SocketException;
+
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/video.dart';
@@ -12,8 +15,8 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
-import 'package:material_ui/material_ui.dart' hide PopupMenuItem;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:material_ui/material_ui.dart';
 
 sealed class CdnSelectResult {
   const CdnSelectResult();
@@ -35,7 +38,9 @@ final class CdnClearCustomResult extends CdnSelectResult {
   const CdnClearCustomResult();
 }
 
-/// 保存 CDN 选择的唯一入口：写存储、同步运行时静态变量、toast
+/// 保存 CDN 选择的唯一入口。自定义节点的保存和清除都交给
+/// [VideoUtils.applyCustomCDNSelection]（选 Akamai 节点时它会改成内置的 Akamai
+/// 选项），这里只负责内置 CDN 选项和提示。
 Future<void> applyCdnSelectResult(
   CdnSelectResult result, {
   String toastSuffix = '',
@@ -43,33 +48,51 @@ Future<void> applyCdnSelectResult(
   switch (result) {
     case CdnBuiltinResult(:final service):
       VideoUtils.cdnService = service;
-      VideoUtils.customCDNUrl = null;
       await GStorage.setting.put(SettingBoxKey.CDNService, service.name);
-      await GStorage.setting.delete(SettingBoxKey.customCDNUrl);
+      await VideoUtils.applyCustomCDNSelection(null);
       SmartDialog.showToast('已设置为 ${service.desc}$toastSuffix');
     case CdnCustomResult(:final host):
-      VideoUtils.customCDNUrl = host;
-      await GStorage.setting.put(SettingBoxKey.customCDNUrl, host);
-      SmartDialog.showToast('已设置自定义 CDN：$host$toastSuffix');
+      await VideoUtils.applyCustomCDNSelection(host);
+      if (VideoUtils.isAkamaiHost(host)) {
+        SmartDialog.showToast(
+          '已改用内置的 ${CDNService.akamai.desc}$toastSuffix',
+        );
+      } else {
+        final label = CdnNodeStore.labelOf(host) ?? host;
+        SmartDialog.showToast('已设置节点：$label$toastSuffix');
+      }
     case CdnClearCustomResult():
-      VideoUtils.customCDNUrl = null;
-      await GStorage.setting.delete(SettingBoxKey.customCDNUrl);
-      SmartDialog.showToast('已清除自定义 CDN$toastSuffix');
+      await VideoUtils.applyCustomCDNSelection(null);
+      SmartDialog.showToast(
+        '已清除自定义节点，改用 ${VideoUtils.cdnService.desc}$toastSuffix',
+      );
   }
 }
 
-/// 下载测速，供内置枚举全量测速与节点点按测速复用
+/// 下载测速，供内置 CDN 全量测速与节点点按测速复用。
+///
+/// [cancelAll] 和 [dispose] 会取消进行中的请求和计时器，被取消的测速返回 null。
 class CdnSpeedTester {
   CdnSpeedTester({this.sample});
 
   BaseItem? sample;
   Dio? _dio;
-  final List<CancelToken> _tokens = [];
+  final Set<CancelToken> _tokens = {};
+  final Set<Timer> _timers = {};
+  bool _disposed = false;
+
+  /// 从首包开始最多下载的字节数和时长
+  static const _maxSize = 2 * 1024 * 1024;
+  static const _maxDuration = Duration(seconds: 5);
+
+  /// 建连到出结果的总时限，防止服务器迟迟不给数据
+  static const _totalTimeout = Duration(seconds: 12);
 
   Dio get dio => _dio ??= Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 15),
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 6),
+      responseType: ResponseType.bytes,
       headers: {
         'user-agent': BrowserUa.pc,
         'referer': HttpString.baseUrl,
@@ -93,10 +116,20 @@ class CdnSpeedTester {
     return sample = item;
   }
 
-  /// 从首包到达开始计时（剔除建连与首字节耗时），下载 2MB 或 5s 即出结果
-  Future<String> measure(String url) async {
-    const maxSize = 2 * 1024 * 1024;
-    const maxDuration = 5000000;
+  Timer _timer(Duration duration, void Function() callback) {
+    late final Timer timer;
+    timer = Timer(duration, () {
+      _timers.remove(timer);
+      callback();
+    });
+    _timers.add(timer);
+    return timer;
+  }
+
+  /// 从首包到达开始计时（剔除建连与首字节耗时），下载 2MB 或 5s 即出结果。
+  /// 返回速度或简短的中文错误；被 [cancelAll] / [dispose] 取消时返回 null。
+  Future<String?> measure(String url) async {
+    if (_disposed) return null;
     final token = CancelToken();
     _tokens.add(token);
     int received = 0;
@@ -105,7 +138,7 @@ class CdnSpeedTester {
     String? result;
     final requestStart = DateTime.now().microsecondsSinceEpoch;
     String format(int bytes, int duration) =>
-        '${(bytes / duration).toStringAsPrecision(3)}MB/s';
+        '${(bytes / duration).toStringAsPrecision(3)} MB/s';
     // 首包后无增量（如单包完成）时退回全程计时
     String? snapshot() {
       final now = DateTime.now().microsecondsSinceEpoch;
@@ -119,56 +152,107 @@ class CdnSpeedTester {
       return null;
     }
 
+    // 先写结果再取消，catch 里据此区分「测完了」和「被外部取消」
+    void finish(String value) {
+      result ??= value;
+      if (!token.isCancelled) token.cancel();
+    }
+
+    Timer? capTimer;
+    final totalTimer = _timer(
+      _totalTimeout,
+      () => finish(snapshot() ?? '超时'),
+    );
+
     try {
-      await dio.get(
+      await dio.get<List<int>>(
         url,
         cancelToken: token,
         onReceiveProgress: (count, total) {
+          received = count;
           if (dataStart == null) {
             dataStart = DateTime.now().microsecondsSinceEpoch;
             baseline = count;
-            received = count;
+            // 服务器发了首包后停住时，也按时出结果
+            capTimer = _timer(
+              _maxDuration,
+              () => finish(snapshot() ?? '测速失败'),
+            );
             return;
           }
-          received = count;
-          if (count - baseline >= maxSize ||
+          if (count - baseline >= _maxSize ||
               DateTime.now().microsecondsSinceEpoch - dataStart! >
-                  maxDuration) {
-            result ??= snapshot();
-            token.cancel();
+                  _maxDuration.inMicroseconds) {
+            finish(snapshot() ?? '测速失败');
           }
         },
       );
       result ??= snapshot() ?? '测速失败';
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
-        result ??= '测速超时';
+        // 外部取消（关闭对话框、暂停测速）：不给结果
+        if (result == null) return null;
       } else {
-        result ??= _describeError(e);
+        result ??= describeError(e);
       }
     } catch (e) {
-      result ??= e.toString();
+      result ??= describeError(e);
     } finally {
       _tokens.remove(token);
+      totalTimer.cancel();
+      _timers.remove(totalTimer);
+      if (capTimer case final timer?) {
+        timer.cancel();
+        _timers.remove(timer);
+      }
     }
-    return result!;
+    return result;
   }
 
-  String _describeError(DioException error) {
-    final statusCode = error.response?.statusCode;
-    if (statusCode != null && 400 <= statusCode && statusCode < 500) {
-      return '此视频可能无法替换为该CDN';
+  /// 测速失败的简短中文原因，节点列表里只有约 96pt 宽的位置
+  static String describeError(Object error) {
+    if (error is DioException) {
+      switch (error.type) {
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.sendTimeout:
+        case DioExceptionType.receiveTimeout:
+        case DioExceptionType.transformTimeout:
+          return '超时';
+        case DioExceptionType.badResponse:
+          final code = error.response?.statusCode;
+          return code == null ? '请求失败' : 'HTTP $code';
+        case DioExceptionType.badCertificate:
+          return '证书无效';
+        case DioExceptionType.connectionError:
+          return '连接失败';
+        case DioExceptionType.cancel:
+          return '已取消';
+        case DioExceptionType.unknown:
+          return describeError(error.error ?? '');
+      }
     }
-    final message = error.toString();
-    return message.isEmpty ? '测速失败' : message;
+    if (error is HandshakeException) return '证书无效';
+    if (error is SocketException) return '连接失败';
+    return '测速失败';
   }
 
-  void dispose() {
+  /// 取消进行中的请求和计时器，之后还可以继续测
+  void cancelAll() {
+    for (final timer in List.of(_timers)) {
+      timer.cancel();
+    }
+    _timers.clear();
     for (final token in List.of(_tokens)) {
       token.cancel();
     }
     _tokens.clear();
+  }
+
+  void dispose() {
+    _disposed = true;
+    cancelAll();
     _dio?.close(force: true);
+    _dio = null;
   }
 }
 
@@ -190,6 +274,8 @@ class M3eOptionItem extends StatelessWidget {
   final Widget? leading;
   final Widget? trailing;
   final bool selected;
+
+  /// 单选项：显示 radio 图标，读屏时报告「已选中」，且属于同一组互斥选项
   final bool selectionControl;
   final VoidCallback? onTap;
 
@@ -203,7 +289,8 @@ class M3eOptionItem extends StatelessWidget {
     final secondary = selected
         ? colorScheme.onSecondaryContainer
         : colorScheme.onSurfaceVariant;
-    final effectiveLeading = leading ??
+    final effectiveLeading =
+        leading ??
         (selectionControl
             ? Icon(
                 selected
@@ -211,61 +298,62 @@ class M3eOptionItem extends StatelessWidget {
                     : Icons.radio_button_unchecked,
               )
             : null);
-    return Material(
-      color: selected ? colorScheme.secondaryContainer : Colors.transparent,
-      borderRadius: const BorderRadius.all(Radius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: subtitle == null ? 56 : 72,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                if (effectiveLeading case final effectiveLeading?) ...[
-                  IconTheme(
-                    data: IconThemeData(size: 20, color: secondary),
-                    child: effectiveLeading,
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      DefaultTextStyle(
-                        style: textTheme.bodyLarge!.copyWith(
-                          color: foreground,
-                        ),
-                        child: title,
-                      ),
-                      if (subtitle case final subtitle?)
-                        DefaultTextStyle(
-                          style: textTheme.bodyMedium!.copyWith(
-                            color: secondary,
-                          ),
-                          child: subtitle,
-                        ),
-                    ],
-                  ),
-                ),
-                if (trailing case final trailing?) ...[
-                  const SizedBox(width: 8),
-                  IconTheme(
-                    data: IconThemeData(
-                      size: 20,
-                      color: selected
-                          ? colorScheme.onSecondaryContainer
-                          : colorScheme.onSurface,
+    return Semantics(
+      container: true,
+      button: onTap != null,
+      selected: selectionControl ? selected : null,
+      inMutuallyExclusiveGroup: selectionControl ? true : null,
+      child: Material(
+        color: selected ? colorScheme.secondaryContainer : Colors.transparent,
+        borderRadius: const BorderRadius.all(Radius.circular(16)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: subtitle == null ? 56 : 72,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  if (effectiveLeading case final effectiveLeading?) ...[
+                    IconTheme(
+                      data: IconThemeData(size: 20, color: secondary),
+                      child: effectiveLeading,
                     ),
-                    child: trailing,
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        DefaultTextStyle(
+                          style: textTheme.bodyLarge!.copyWith(
+                            color: foreground,
+                          ),
+                          child: title,
+                        ),
+                        if (subtitle case final subtitle?)
+                          DefaultTextStyle(
+                            style: textTheme.bodyMedium!.copyWith(
+                              color: secondary,
+                            ),
+                            child: subtitle,
+                          ),
+                      ],
+                    ),
                   ),
+                  if (trailing case final trailing?) ...[
+                    const SizedBox(width: 8),
+                    IconTheme(
+                      data: IconThemeData(size: 20, color: foreground),
+                      child: trailing,
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -291,6 +379,12 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
   CdnSpeedTester? _tester;
   late final List<ValueNotifier<String?>> _speedResults;
 
+  /// 每轮测速的编号；加一即让进行中的那一轮停下
+  int _testRun = 0;
+
+  /// 打开节点列表时暂停内置 CDN 测速，免得两边抢带宽
+  bool _paused = false;
+
   @override
   void initState() {
     super.initState();
@@ -300,12 +394,19 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
         CDNService.values.length,
         (_) => ValueNotifier<String?>(null),
       );
-      _testAll();
+      _startTests();
+    }
+    // 节点表还没加载时，自定义节点先只能显示 host，加载完再刷新成地区名
+    if (VideoUtils.customCDNUrl != null && CdnNodeStore.nodesOrNull == null) {
+      CdnNodeStore.load().then((_) {
+        if (mounted) setState(() {});
+      }, onError: (_) {});
     }
   }
 
   @override
   void dispose() {
+    _testRun++;
     _tester?.dispose();
     if (_cdnSpeedTest) {
       for (final notifier in _speedResults) {
@@ -315,53 +416,101 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
     super.dispose();
   }
 
-  Future<void> _testAll() async {
+  void _startTests() {
+    _testAll(++_testRun);
+  }
+
+  void _pauseTests() {
+    if (_tester == null) return;
+    setState(() => _paused = true);
+    _testRun++;
+    _tester!.cancelAll();
+  }
+
+  void _resumeTests() {
+    if (_tester == null || !mounted) return;
+    setState(() => _paused = false);
+    _startTests();
+  }
+
+  /// 依次测还没有结果的内置 CDN；暂停后重新开始时接着测剩下的
+  Future<void> _testAll(int run) async {
     final tester = _tester!;
+    bool stopped() => !mounted || run != _testRun;
+    final BaseItem sample;
     try {
-      final sample = await tester.getSample();
-      for (final service in CDNService.values) {
-        if (!mounted) return;
-        // 显式绕过全局自定义节点，否则每行测到的都是同一个自定义 host
-        final url = VideoUtils.getCdnUrl(
-          sample.playUrls,
-          defaultCDNService: service,
-          applyCustomCDN: false,
-        );
-        final result = await tester.measure(url);
-        if (!mounted) return;
-        _speedResults[service.index].value = result;
-      }
+      sample = await tester.getSample();
     } catch (e) {
       if (kDebugMode) debugPrint('CDN speed test failed: $e');
+      if (stopped()) return;
+      for (final notifier in _speedResults) {
+        notifier.value ??= '无法获取测速用的视频';
+      }
+      return;
+    }
+    for (final service in CDNService.values) {
+      if (stopped()) return;
+      final notifier = _speedResults[service.index];
+      if (notifier.value != null) continue;
+      // 显式绕过全局自定义节点，否则每行测到的都是同一个自定义 host
+      final url = VideoUtils.getCdnUrl(
+        sample.playUrls,
+        defaultCDNService: service,
+        applyCustomCDN: false,
+      );
+      final result = await tester.measure(url);
+      if (stopped() || result == null) return;
+      notifier.value = result;
     }
   }
 
   Future<void> _pickNode() async {
+    _pauseTests();
     final host = await showDialog<String>(
       context: context,
       builder: (context) =>
           CdnNodeDialog(sample: _tester?.sample ?? widget.sample),
     );
-    if (host != null && mounted) {
+    if (!mounted) return;
+    if (host != null) {
       Navigator.pop(context, CdnCustomResult(host));
+    } else {
+      _resumeTests();
     }
   }
 
   Future<void> _inputCustom() async {
     final host = await showDialog<String>(
       context: context,
-      builder: (context) =>
-          _CdnInputDialog(initialValue: VideoUtils.customCDNUrl),
+      builder: (context) => _CdnInputDialog(
+        initialValue: VideoUtils.activeCustomHost,
+      ),
     );
     if (host != null && mounted) {
       Navigator.pop(context, CdnCustomResult(host));
     }
   }
 
+  Widget _buildSectionLabel(BuildContext context, String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: TextTheme.of(context).labelMedium!.copyWith(
+            color: ColorScheme.of(context).primary,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final customHost = VideoUtils.customCDNUrl;
-    const services = CDNService.values;
+    final customRaw = VideoUtils.customCDNUrl;
+    // 校验过的自定义节点；存储值不合法或是 Akamai 节点（按内置选项处理）时为 null
+    final customHost = VideoUtils.activeCustomHost;
     return AlertDialog(
       clipBehavior: Clip.hardEdge,
       title: const Text('CDN 设置'),
@@ -370,28 +519,50 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (customHost != null) ...[
+            // 自定义节点和两个入口放在最前面，合上的 Duo 上不用滚动就能看到
+            if (customRaw != null)
               M3eOptionItem(
-                selected: true,
+                selected: customHost != null,
                 selectionControl: true,
-                title: Text(CdnNodeStore.labelOf(customHost) ?? '自定义节点'),
+                title: Text(
+                  customHost == null
+                      ? '自定义节点无效，未使用'
+                      : CdnNodeStore.labelOf(customHost) ?? '自定义节点',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 subtitle: Text(
-                  customHost,
+                  customHost ?? customRaw,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 trailing: IconButton(
-                  tooltip: '清除自定义 CDN',
+                  tooltip: '清除自定义节点',
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close),
                   onPressed: () =>
                       Navigator.pop(context, const CdnClearCustomResult()),
                 ),
               ),
-              const SizedBox(height: 8),
-            ],
-            for (final service in services)
+            M3eOptionItem(
+              leading: const Icon(Icons.travel_explore_outlined),
+              title: const Text('从节点列表选择'),
+              subtitle: const Text('按地区挑选 B 站视频节点'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _pickNode,
+            ),
+            M3eOptionItem(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('手动输入'),
+              subtitle: const Text('填写节点域名或粘贴视频链接'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _inputCustom,
+            ),
+            const Divider(height: 17, indent: 8, endIndent: 8),
+            _buildSectionLabel(context, '内置 CDN'),
+            for (final service in CDNService.values)
               M3eOptionItem(
                 selected:
                     customHost == null && service == VideoUtils.cdnService,
@@ -401,32 +572,14 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
                     ? ValueListenableBuilder(
                         valueListenable: _speedResults[service.index],
                         builder: (context, value, _) => Text(
-                          value ?? '测速中',
+                          value ?? (_paused ? '等待测速' : '测速中'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                       )
                     : null,
-                onTap: () =>
-                    Navigator.pop(context, CdnBuiltinResult(service)),
+                onTap: () => Navigator.pop(context, CdnBuiltinResult(service)),
               ),
-            const SizedBox(height: 8),
-            const Divider(height: 1, indent: 8, endIndent: 8),
-            const SizedBox(height: 8),
-            M3eOptionItem(
-              leading: const Icon(Icons.travel_explore_outlined),
-              title: const Text('从节点列表选择'),
-              subtitle: const Text('按地区选择全国 CDN 节点'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _pickNode,
-            ),
-            M3eOptionItem(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('手动输入'),
-              subtitle: const Text('输入任意节点 host 或完整 URL'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _inputCustom,
-            ),
           ],
         ),
       ),
@@ -447,7 +600,6 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.initialValue ?? '',
   );
-  String? _errorText;
 
   @override
   void dispose() {
@@ -457,31 +609,60 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
 
   void _onConfirm() {
     final host = VideoUtils.normalizeCustomCDNHost(_controller.text);
-    if (host == null) {
-      setState(() => _errorText = '请输入有效的 host 或完整 URL');
-      return;
+    if (host != null) {
+      Navigator.pop(context, host);
     }
-    Navigator.pop(context, host);
+  }
+
+  /// 输入可用时，说明实际会用哪个节点
+  String _describe(String input, String host) {
+    if (VideoUtils.isAkamaiHost(host)) {
+      return '这是 Akamai 节点，会改用内置的 Akamai 选项';
+    }
+    if (CdnNodeStore.labelOf(host) case final label?) {
+      return '节点：$label';
+    }
+    if (input.trim().toLowerCase() != host) {
+      return '将使用：$host';
+    }
+    return '可以使用';
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('自定义 CDN 节点'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: InputDecoration(
-          hintText: 'upos-sz-mirrorali.bilivideo.com',
-          helperText: '支持输入完整 URL，自动提取 host',
-          errorText: _errorText,
-        ),
-        onChanged: (_) {
-          if (_errorText != null) {
-            setState(() => _errorText = null);
-          }
+      title: const Text('手动输入节点'),
+      constraints: const BoxConstraints.tightFor(width: 320),
+      content: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _controller,
+        builder: (context, value, _) {
+          final text = value.text;
+          // 还没输入时不提示错误，只让「确定」不可点
+          final error = text.trim().isEmpty
+              ? null
+              : VideoUtils.customCDNHostError(text);
+          final host = error == null
+              ? VideoUtils.normalizeCustomCDNHost(text)
+              : null;
+          return TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              hintText: 'upos-sz-mirrorali.bilivideo.com',
+              helperText: host == null
+                  ? '填写 B 站视频节点的域名，也可以粘贴整条视频链接'
+                  : _describe(text, host),
+              helperMaxLines: 3,
+              errorText: error,
+              errorMaxLines: 3,
+            ),
+            onSubmitted: (_) => _onConfirm(),
+          );
         },
-        onSubmitted: (_) => _onConfirm(),
       ),
       actions: [
         TextButton(
@@ -491,9 +672,14 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
             style: TextStyle(color: ColorScheme.of(context).outline),
           ),
         ),
-        TextButton(
-          onPressed: _onConfirm,
-          child: const Text('确定'),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) => TextButton(
+            onPressed: VideoUtils.normalizeCustomCDNHost(value.text) == null
+                ? null
+                : _onConfirm,
+            child: const Text('确定'),
+          ),
         ),
       ],
     );

@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shows the iOS system player's AVPlayerLayer. Sized to the video's aspect
 /// ratio like `SimpleVideo`, so the surrounding FittedBox / zoom / flip work

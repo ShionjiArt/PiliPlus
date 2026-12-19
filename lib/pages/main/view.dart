@@ -215,11 +215,10 @@ class _MainAppState extends PopScopeState<MainApp>
         IOSFoldableHelper.isIPhone &&
         _mainController.navigationBars.length > 1 &&
         _padding.right >= 72;
-    // 系统标签栏接管导航时，页面按手机布局显示顶部搜索栏
-    if (_mainController.useNativeTabBar || _mainController.useStatusBarNav) {
-      _mainController.useBottomNav = true;
-    } else if (!_mainController.useSideBar) {
-      _mainController.useBottomNav = MediaQuery.isPortraitOf(context);
+    // 系统标签栏或竖状态栏接管导航时，useBottomNav 恒为真，页面按手机布局
+    // 显示顶部搜索栏（见 MainController.useBottomNav）
+    if (!_mainController.useSideBar) {
+      _mainController.isPortrait = MediaQuery.isPortraitOf(context);
     }
     _updateHomeTop();
   }

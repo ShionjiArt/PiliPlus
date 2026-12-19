@@ -17,6 +17,14 @@ class GlobalData {
 
   bool showMedal = Pref.showMedal;
 
+  /// 【横屏适配】的当前值。折叠屏 iPhone 的自动模式下它跟着开合变，
+  /// 所以每次都读 [Pref.horizontalScreen]，不在启动时缓存
+  bool get horizontalScreen => Pref.horizontalScreen;
+
+  /// 上游在切换【横屏适配】后写入缓存。这里不缓存，所以什么都不做，
+  /// 只为保留上游的调用
+  set horizontalScreen(bool _) {}
+
   // 私有构造函数
   GlobalData._();
 

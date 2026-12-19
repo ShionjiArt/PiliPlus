@@ -185,6 +185,20 @@ abstract final class IOSNativeTabBar {
         child: child,
       );
 
+  /// 竖状态栏隐藏时（视频页）去掉左右安全区，让从底部弹出的输入面板（评论、
+  /// 弹幕）和页面一样铺满竖状态栏的位置，不在右边留出一条。竖状态栏隐藏与否
+  /// 组件结构都一样，开合、旋转时输入框不会重建
+  static Widget fillHiddenBar(Widget child) => ValueListenableBuilder<bool>(
+    valueListenable: verticalBarHidden,
+    builder: (context, hidden, child) => MediaQuery.removePadding(
+      context: context,
+      removeLeft: hidden,
+      removeRight: hidden,
+      child: child!,
+    ),
+    child: child,
+  );
+
   /// [showModalBottomSheet]，`useSafeArea` 用 [sheetUseSafeArea]，弹窗内容看到的
   /// 左右安全区和弹窗自己让开的一致（见 [removeSideInsets]）
   static Future<T?> showSheet<T>({

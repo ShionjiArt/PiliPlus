@@ -64,6 +64,7 @@ void main() {
   setUp(() {
     VideoUtils.cdnService = CDNService.backupUrl;
     VideoUtils.disableAudioCDN = false;
+    VideoUtils.customCDNUrl = null;
   });
 
   group('AirPlayDash.pick', () {

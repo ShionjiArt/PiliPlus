@@ -64,6 +64,7 @@
 - [x] 系统播放器：离线视频倍速最高 3 倍；「所有视频」模式下的普通画质视频，选了系统播放器达不到的倍速或开了超分辨率时改用内置播放器；「缓冲时长」对系统播放器生效；播放信息显示码流的实际格式和屏幕的 HDR 余量（[#64](https://github.com/ShionjiART/PiliPlus/pull/64)）
 - [x] 内置播放器播 HDR：杜比视界 8.4 不再过曝，Profile 5 自动改放 HDR 真彩；新增「内置播放器 HDR 色调映射」设置（[#64](https://github.com/ShionjiART/PiliPlus/pull/64)）
 - [x] 修复打开视频偶尔整块黑屏或有声音没画面（原版也有，见 [bggRGjQaUbCoE/PiliPlus#3246](https://github.com/bggRGjQaUbCoE/PiliPlus/issues/3246)）：被盖住或已关闭的视频页不再抢用播放器，初始化失败时显示封面可点击重试（[#16](https://github.com/ShionjiART/PiliPlus/pull/16)）
+- [x] 视频设置新增 CDN 节点选择：可以从按地区和运营商分组的 B 站节点表里挑一个，逐个测速对比下载速度，也可以手动输入节点（只接受 B 站的视频域名）。选好后播放（包括系统播放器和 AirPlay）和离线缓存都用这个节点。节点表来自 Kanda-Akihito-Kun 的 [ccb](https://github.com/Kanda-Akihito-Kun/ccb)（MIT 许可），可以在对话框里更新。功能来自 Starfallan 的 [PiliNara](https://github.com/Starfallan/PiliNara)，由 shiyu-zzy 移植到本仓库（[#74](https://github.com/ShionjiArt/PiliPlus/pull/74)），许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 - [x] 视频页左侧 48pt 宽边缘右滑返回：合上外屏单手操作时，系统 20pt 的触发区经常划不到，返回不灵；这里沿用系统同一套跟手转场（350ms、同一曲线、快甩与过半个屏的判定），只把可触发宽度放宽到 48pt（[#75](https://github.com/ShionjiArt/PiliPlus/pull/75)）
 

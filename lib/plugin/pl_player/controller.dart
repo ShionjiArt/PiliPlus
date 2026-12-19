@@ -56,6 +56,7 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
@@ -1289,6 +1290,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _onInit?.call();
   }
 
+  static final _urlInError = RegExp(r'https?://\S+');
+
+  /// mpv 报错的那条地址是不是走了用户的自定义 CDN 节点。报错里没有地址时
+  /// （例如 tcp 读取失败）看当前的视频和音频地址。
+  bool _failedOnCustomCdn(String event) {
+    if (VideoUtils.activeCustomHost == null) return false;
+    if (_urlInError.firstMatch(event)?.group(0) case final url?) {
+      return VideoUtils.usesCustomCDN(url);
+    }
+    final source = dataSource;
+    if (source is FileSource) return false;
+    final audio = source.audioSource;
+    return VideoUtils.usesCustomCDN(source.videoSource) ||
+        (audio != null && VideoUtils.usesCustomCDN(audio));
+  }
+
   /// The system player failed mid-playback: continue with mpv where it stopped.
   Future<void> _fallbackToMpv(String error) async {
     // While a newer source loads, errors come from the item it replaces; the
@@ -1568,9 +1585,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               //   debugPrint("_buffered.value: ${_buffered.value}");
               // }
               if (isBuffering.value && buffered.value == 0) {
+                // 只有出错的地址确实走了自定义节点时才提示是节点的问题
+                final customHost = _failedOnCustomCdn(event)
+                    ? VideoUtils.activeCustomHost
+                    : null;
                 SmartDialog.showToast(
-                  '视频链接打开失败，重试中',
-                  displayTime: const Duration(milliseconds: 500),
+                  customHost == null
+                      ? '视频链接打开失败，重试中'
+                      : '视频链接打开失败，重试中\n当前自定义CDN节点：$customHost，持续失败可尝试更换或清除',
+                  displayTime: customHost == null
+                      ? const Duration(milliseconds: 500)
+                      : const Duration(milliseconds: 3000),
                 );
                 refreshPlayer();
               }

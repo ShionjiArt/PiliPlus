@@ -7,7 +7,10 @@ import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart'
     show AudioItem, VideoItem, FormatItem;
 import 'package:PiliPlus/models_new/live/live_room_play_info/codec.dart';
+import 'package:PiliPlus/utils/cdn_node_store.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
@@ -18,8 +21,19 @@ import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
 abstract final class VideoUtils {
   static CDNService cdnService = Pref.defaultCDNService;
+
+  /// 用户选的自定义节点（存储里的原值）。读取时总会再校验一遍，不合法就当没设，
+  /// 所以这里放进什么都不会让 [getCdnUrl] 抛异常。界面请用
+  /// [applyCustomCDNSelection] 修改，不要直接写这个值或存储。
+  static String? customCDNUrl = Pref.customCDNUrl;
   static String? liveCdnUrl = Pref.liveCdnUrl;
   static bool disableAudioCDN = Pref.disableAudioCDN;
+
+  /// B 站自己的 Akamai 节点。它的地址带 Akamai 专用签名（hdnts），别家 CDN 签名的
+  /// 地址换成这个域名会 403，所以它只能当内置的 Akamai 选项用（上游 #3380）。
+  static const String akamaiHost = 'upos-hz-mirrorakam.akamaized.net';
+
+  static bool isAkamaiHost(String host) => host.toLowerCase() == akamaiHost;
 
   static const _proxyTf = 'proxy-tf-all-ws.bilivideo.com';
 
@@ -31,19 +45,231 @@ abstract final class VideoUtils {
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
   );
 
+  static const _mediaHostSuffixes = [
+    '.bilivideo.com',
+    '.bilivideo.cn',
+    '.acgvideo.com',
+    '.akamaized.net',
+  ];
+
+  // host 首段为 API/上报类前缀的域名不参与自定义节点替换
+  static final _blockedHostPrefix = RegExp(r'^(?:bvc|data|pbp|api)\w*\.');
+
+  static bool _isReplaceableMediaHost(String host) {
+    final lower = host.toLowerCase();
+    if (_blockedHostPrefix.hasMatch(lower) || lower == akamaiHost) {
+      return false;
+    }
+    return lower == 'edge.mountaintoys.cn' ||
+        _mediaHostSuffixes.any(lower.endsWith);
+  }
+
+  // 每段 1–63 个字母、数字或连字符，不以连字符开头或结尾
+  static final _hostnameRegex = RegExp(
+    r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$',
+  );
+  static final _whitespaceRegex = RegExp(r'\s');
+  static final _numericLabelRegex = RegExp(r'^\d+$');
+
+  // iOS「智能标点」会把连着输入的 `--` 换成破折号；节点里只会是两个连字符
+  static final _smartDashRegex = RegExp('[\u2013\u2014]');
+
+  /// 把用户输入（纯域名或整条链接）解析成小写域名；不行时给出中文原因。
+  /// [definite] 表示这个错误继续往后输入也改不好（空格、中文、@、端口等），
+  /// 打字途中可以马上提示；其余的（格式、域名不在白名单）可能只是还没输完。
+  static ({String? host, String? error, bool definite}) _parseCustomHost(
+    String? value,
+  ) {
+    ({String? host, String? error, bool definite}) fail(
+      String error, {
+      bool definite = false,
+    }) => (host: null, error: error, definite: definite);
+
+    final trimmed = value?.trim().replaceAll(_smartDashRegex, '--') ?? '';
+    if (trimmed.isEmpty) {
+      return fail('请输入节点域名');
+    }
+    if (_whitespaceRegex.hasMatch(trimmed)) {
+      return fail('域名里不能有空格', definite: true);
+    }
+    if (trimmed.codeUnits.any((c) => c > 0x7e)) {
+      return fail('只支持英文域名，不能有中文或全角字符', definite: true);
+    }
+    if (trimmed.contains('[') || trimmed.contains(']')) {
+      return fail('不支持 IP 地址，请填写节点域名', definite: true);
+    }
+    final hasScheme = trimmed.contains('://');
+    final uri = Uri.tryParse(hasScheme ? trimmed : 'https://$trimmed');
+    if (uri == null || uri.host.isEmpty) {
+      return fail('域名格式不正确');
+    }
+    if (uri.scheme != 'https' && uri.scheme != 'http') {
+      return fail('只支持 http 或 https 链接', definite: true);
+    }
+    if (uri.userInfo.isNotEmpty) {
+      return fail('不能包含用户名或 @', definite: true);
+    }
+    if (uri.hasPort) {
+      return fail('不支持端口号，请只填写域名', definite: true);
+    }
+    var host = uri.host.toLowerCase();
+    if (host.endsWith('.')) {
+      host = host.substring(0, host.length - 1);
+    }
+    if (host.length > 253 || !_hostnameRegex.hasMatch(host)) {
+      return fail('域名格式不正确');
+    }
+    if (_numericLabelRegex.hasMatch(
+      host.substring(host.lastIndexOf('.') + 1),
+    )) {
+      return fail('不支持 IP 地址，请填写节点域名');
+    }
+    if (!CdnNodeStore.isValidNodeHost(host)) {
+      return fail('只能填写 B 站的视频节点，例如 xxx.bilivideo.com');
+    }
+    return (host: host, error: null, definite: false);
+  }
+
+  /// 把输入整理成小写的纯域名：可以直接粘贴整条视频链接，会取出其中的域名。
+  /// 不是合法域名（带 @ [ ] 空格、端口、IP、中文等）或不是允许的 B 站节点时返回 null。
+  static String? normalizeCustomCDNHost(String? value) =>
+      _parseCustomHost(value).host;
+
+  /// 输入不能用时的中文原因，可以用时返回 null。[definiteOnly] 为 true 时
+  /// 只返回继续输入也改不好的错误，供输入框打字途中提示。
+  static String? customCDNHostError(
+    String? value, {
+    bool definiteOnly = false,
+  }) {
+    final result = _parseCustomHost(value);
+    return !definiteOnly || result.definite ? result.error : null;
+  }
+
+  /// 保存 CDN 节点选择的唯一入口：写存储并更新静态变量。
+  /// - null：清除自定义节点；
+  /// - Akamai 节点：改用内置的 Akamai 选项（走带 Akamai 签名的地址），清除自定义节点；
+  /// - 其他：设为自定义节点。不合法的输入不做任何改动（调用前请先用
+  ///   [customCDNHostError] 检查）。
+  static Future<void> applyCustomCDNSelection(String? host) async {
+    if (host == null) {
+      customCDNUrl = null;
+      _resetCustomHostCache();
+      await GStorage.setting.delete(SettingBoxKey.customCDNUrl);
+      return;
+    }
+    final normalized = normalizeCustomCDNHost(host);
+    if (normalized == null) {
+      assert(false, 'invalid custom CDN host: $host');
+      return;
+    }
+    if (isAkamaiHost(normalized)) {
+      cdnService = CDNService.akamai;
+      customCDNUrl = null;
+      _resetCustomHostCache();
+      await GStorage.setting.put(
+        SettingBoxKey.CDNService,
+        CDNService.akamai.name,
+      );
+      await GStorage.setting.delete(SettingBoxKey.customCDNUrl);
+      return;
+    }
+    customCDNUrl = normalized;
+    _resetCustomHostCache();
+    await GStorage.setting.put(SettingBoxKey.customCDNUrl, normalized);
+  }
+
+  /// 启动时调用：早期测试包或导入的设置里，Akamai 节点可能被存成了自定义节点。
+  /// 改成内置的 Akamai 选项，界面显示和实际播放就只有一种表示。
+  static Future<void> migrateStoredAkamaiNode() async {
+    final host = normalizeCustomCDNHost(Pref.customCDNUrl);
+    if (host != null && isAkamaiHost(host)) {
+      await applyCustomCDNSelection(host);
+    }
+  }
+
+  static String? _cachedRaw;
+  static String? _cachedHost;
+
+  static void _resetCustomHostCache() {
+    _cachedRaw = null;
+    _cachedHost = null;
+  }
+
+  /// 校验过的自定义节点；没设或不合法时为 null。Akamai 节点也原样返回，由
+  /// [getCdnUrl] 当成 Akamai 选项处理。
+  static String? get _validCustomHost {
+    final raw = customCDNUrl;
+    if (raw == null) {
+      return null;
+    }
+    if (raw != _cachedRaw) {
+      _cachedRaw = raw;
+      _cachedHost = normalizeCustomCDNHost(raw);
+    }
+    return _cachedHost;
+  }
+
+  /// 实际生效的自定义节点（不含被当成 Akamai 选项的 Akamai 节点）。
+  static String? get activeCustomHost {
+    final host = _validCustomHost;
+    return host == null || isAkamaiHost(host) ? null : host;
+  }
+
+  /// [getCdnUrl] 给出的这条地址是不是用了用户的自定义节点。
+  static bool usesCustomCDN(String url) {
+    final custom = activeCustomHost;
+    if (custom == null) {
+      return false;
+    }
+    return Uri.tryParse(url)?.host.toLowerCase() == custom;
+  }
+
+  /// 当前生效 CDN 的展示文本：自定义节点优先反查节点表标注地区运营商
+  static String effectiveCdnDesc() {
+    final host = activeCustomHost;
+    if (host == null) {
+      return cdnService.desc;
+    }
+    return CdnNodeStore.labelOf(host) ?? '自定义：$host';
+  }
+
+  /// 选出播放地址。
+  ///
+  /// [customHost] 显式指定节点（节点测速用），总是优先于 Akamai；配合
+  /// `defaultCDNService: CDNService.backupUrl` 测的就是这个节点本身。没传时按
+  /// [applyCustomCDN] 决定是否用全局自定义节点。自定义节点只替换普通镜像，
+  /// 带 Akamai 签名的地址、mcdn 中转地址不会被换。自定义节点是 Akamai 节点时
+  /// 按内置的 Akamai 选项处理。没有自定义节点时结果和原来完全一样；节点哪条
+  /// 地址都换不了时也按原来的规则选，只是有 Akamai 签名的地址时原样用它。
   static String getCdnUrl(
     Iterable<String> urls, {
     CDNService? defaultCDNService,
+    String? customHost,
+    bool applyCustomCDN = true,
     bool isAudio = false,
   }) {
     defaultCDNService ??= cdnService;
+    final audioKeepsOrigin = isAudio && disableAudioCDN;
+    String? host;
+    if (!audioKeepsOrigin) {
+      host = customHost != null
+          ? normalizeCustomCDNHost(customHost)
+          : applyCustomCDN
+          ? _validCustomHost
+          : null;
+    }
+    if (host != null && isAkamaiHost(host)) {
+      host = null;
+      defaultCDNService = CDNService.akamai;
+    }
 
-    if (defaultCDNService == CDNService.baseUrl) {
+    if (host == null && defaultCDNService == CDNService.baseUrl) {
       return urls.first;
     }
 
-    if (defaultCDNService == CDNService.akamai &&
-        !(isAudio && disableAudioCDN)) {
+    if (host == null &&
+        defaultCDNService == CDNService.akamai &&
+        !audioKeepsOrigin) {
       // Akamai URLs have their own signature (e.g. hdnts). Replacing another
       // CDN's host preserves the wrong signature and results in HTTP 403.
       // Keep the API-provided URL intact, including its encoded query string.
@@ -55,18 +281,26 @@ abstract final class VideoUtils {
 
     String? mcdnTf;
     String? mcdnUpgcxcode;
+    // 有自定义节点时跳过的 Akamai 签名地址；没有别的可换时原样用它
+    String? akamaiSigned;
 
     String last = '';
     for (final url in urls) {
       last = url;
       if (_mirrorRegex.hasMatch(url)) {
         final uri = Uri.parse(url);
+        if (host != null && uri.host == akamaiHost) {
+          akamaiSigned ??= url;
+          continue;
+        }
         if (uri.queryParameters['os'] == 'mcdn') {
           // upos-sz-mirrorcoso1.bilivideo.com os=mcdn
           mcdnUpgcxcode = url;
         } else {
-          if (defaultCDNService == CDNService.backupUrl ||
-              (isAudio && disableAudioCDN)) {
+          if (host != null) {
+            return uri.replace(host: host).toString();
+          }
+          if (defaultCDNService == CDNService.backupUrl || audioKeepsOrigin) {
             return url;
           }
           return uri.replace(host: defaultCDNService.host).toString();
@@ -88,7 +322,7 @@ abstract final class VideoUtils {
       if (url.contains('szbdyd.com')) {
         final uri = Uri.parse(url);
         final hostname =
-            uri.queryParameters['xy_usource'] ?? defaultCDNService.host;
+            uri.queryParameters['xy_usource'] ?? host ?? defaultCDNService.host;
         return uri
             .replace(scheme: 'https', host: hostname, port: 443)
             .toString();
@@ -99,17 +333,38 @@ abstract final class VideoUtils {
       }
     }
 
-    return mcdnUpgcxcode == null
-        ? mcdnTf == null
-              ? last
-              : Uri(
-                  scheme: 'https',
-                  host: _proxyTf,
-                  queryParameters: {'url': mcdnTf},
-                ).toString()
-        : Uri.parse(mcdnUpgcxcode)
-              .replace(host: defaultCDNService.host ?? CDNService.ali.host)
-              .toString();
+    if (mcdnUpgcxcode != null) {
+      final uri = Uri.parse(mcdnUpgcxcode);
+      if (host == null) {
+        return uri
+            .replace(host: defaultCDNService.host ?? CDNService.ali.host)
+            .toString();
+      }
+      if (_isReplaceableMediaHost(uri.host)) {
+        return uri.replace(host: host).toString();
+      }
+      if (akamaiSigned == null) {
+        // 节点用不上（IP、mcdn 等地址）：按没设节点时的规则选，不能把别家签名的
+        // 地址挪到 Akamai 等域名上。走到这里 defaultCDNService 一定是原来的选项，
+        // 只有节点是 Akamai 时才会改它，而那时 host 已经是 null。
+        return getCdnUrl(
+          urls,
+          defaultCDNService: defaultCDNService,
+          applyCustomCDN: false,
+          isAudio: isAudio,
+        );
+      }
+    }
+    if (akamaiSigned != null) {
+      return akamaiSigned;
+    }
+    return mcdnTf == null
+        ? last
+        : Uri(
+            scheme: 'https',
+            host: _proxyTf,
+            queryParameters: {'url': mcdnTf},
+          ).toString();
   }
 
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {

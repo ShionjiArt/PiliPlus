@@ -76,4 +76,22 @@ void main() {
     expect(VideoUtils.getCdnUrl([cosov, lookalike, akamai]), akamai);
     expect(VideoUtils.getCdnUrl([cosov, lookalike]), cosov);
   });
+
+  test('a custom node is not overridden by Akamai', () {
+    const node = 'cn-sh-ct-01-01.bilivideo.com';
+    VideoUtils.customCDNUrl = node;
+    expect(
+      VideoUtils.getCdnUrl([akamai, cosov]),
+      Uri.parse(cosov).replace(host: node).toString(),
+    );
+    // Akamai's own signed URL is never moved to the node.
+    expect(VideoUtils.getCdnUrl([akamai]), akamai);
+  });
+
+  test('the Akamai domain as a custom node keeps the signed URL', () {
+    VideoUtils.cdnService = CDNService.backupUrl;
+    VideoUtils.customCDNUrl = VideoUtils.akamaiHost;
+    expect(VideoUtils.getCdnUrl([cosov, akamai]), akamai);
+    expect(VideoUtils.getCdnUrl([cosov]), cosov);
+  });
 }

@@ -227,14 +227,19 @@ abstract final class IOSNativeTabBar {
       ValueListenableBuilder<bool>(
         valueListenable: verticalBarHidden,
         builder: (context, hidden, dialog) {
-          if (!hidden) return SafeArea(child: dialog!);
+          // 竖状态栏隐藏与否组件结构都一样，只改参数：开合时隐藏状态会变，
+          // 结构一变，对话框里有状态的内容（测速、输入框等）就会被整个重建
           final padding = MediaQuery.paddingOf(context);
           // 对话框自己还会在左右各留 [_dialogSideInset]
-          final side = max(padding.left, padding.right) - _dialogSideInset;
-          return removeSideInsets(
-            context,
-            SafeArea(
-              minimum: EdgeInsets.symmetric(horizontal: max(0.0, side)),
+          final side = hidden
+              ? max(0.0, max(padding.left, padding.right) - _dialogSideInset)
+              : 0.0;
+          return MediaQuery.removePadding(
+            context: context,
+            removeLeft: hidden,
+            removeRight: hidden,
+            child: SafeArea(
+              minimum: EdgeInsets.symmetric(horizontal: side),
               child: dialog!,
             ),
           );

@@ -14,6 +14,7 @@ void main() {
   setUp(() {
     VideoUtils.cdnService = CDNService.akamai;
     VideoUtils.disableAudioCDN = false;
+    VideoUtils.customCDNUrl = null;
   });
 
   test('Akamai selects its signed backup without changing any bytes', () {

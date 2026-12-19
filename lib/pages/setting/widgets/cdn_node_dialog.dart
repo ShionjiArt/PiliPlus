@@ -122,7 +122,10 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
         if (value.isEmpty) {
           return const Padding(
             padding: EdgeInsets.all(8),
-            child: M3ELoadingIndicator(size: Size.square(20)),
+            child: SizedBox.square(
+              dimension: 20,
+              child: M3ELoadingIndicator(),
+            ),
           );
         }
         return GestureDetector(
@@ -284,7 +287,10 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                     if (_refreshing)
                       const Padding(
                         padding: EdgeInsets.all(8),
-                        child: M3ELoadingIndicator(size: Size.square(18)),
+                        child: SizedBox.square(
+                          dimension: 18,
+                          child: M3ELoadingIndicator(),
+                        ),
                       )
                     else
                       TextButton(
@@ -301,4 +307,3 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
     );
   }
 }
-

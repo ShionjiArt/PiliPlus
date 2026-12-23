@@ -60,7 +60,7 @@ import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/services.dart'
     show DeviceOrientation, HapticFeedback, KeyDownEvent;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -716,7 +716,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _orientationListener = null;
   }
 
-  void _onOrientationChanged(OrientationParams param) {
+  @visibleForTesting
+  void onOrientationChanged(OrientationParams param) {
     _orientation = param.orientation;
     if (Platform.isIOS && !visible) return;
     if (controlsLock.value) return;
@@ -730,6 +731,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             orientation == .portraitDown)) {
       return;
     }
+    final horizontalScreen = this.horizontalScreen;
+    // 内屏不认方向锁，写了只会让合上后的外屏先按它转，所以保持放开
+    if (horizontalScreen && !isFullScreen && IOSFoldableHelper.isInnerDisplay) {
+      fullMode();
+      return;
+    }
     switch (orientation) {
       case .portraitUp:
         if (!horizontalScreen && !_isVertical && isFullScreen) {
@@ -740,21 +747,50 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           portraitUpMode();
         }
       case .portraitDown:
-        if (!horizontalScreen) return;
+        // iPhone 不支持倒置（Info.plist），锁成倒置和支持的方向没有交集
+        if (!horizontalScreen || IOSFoldableHelper.isIPhone) return;
         portraitDownMode();
       case .landscapeLeft:
         if (!horizontalScreen && !isFullScreen) {
-          triggerFullScreen(orientation: orientation, isManualFS: false);
+          _autoEnterFullScreen(orientation);
         } else {
           landscapeLeftMode();
         }
       case .landscapeRight:
         if (!horizontalScreen && !isFullScreen) {
-          triggerFullScreen(orientation: orientation, isManualFS: false);
+          _autoEnterFullScreen(orientation);
         } else {
           landscapeRightMode();
         }
     }
+  }
+
+  /// 上次由朝向事件自动进全屏的时间
+  DateTime? _autoFullScreenAt;
+
+  Future<void> _autoEnterFullScreen(DeviceOrientation orientation) async {
+    // 刚开合时朝向值变了，不是用户转了手机：合上后只回到竖屏
+    if (IOSFoldableHelper.isFoldSettling) return;
+    _autoFullScreenAt = DateTime.now();
+    await triggerFullScreen(orientation: orientation, isManualFS: false);
+    // 进全屏的途中开合了，那时 [cancelAutoFullScreen] 还没有全屏可退
+    if (IOSFoldableHelper.isFoldSettling) cancelAutoFullScreen();
+  }
+
+  /// 开合时朝向值可能比窗口尺寸先变，被当成转了手机。[IOSFoldableHelper]
+  /// 发现开合后，用它退出刚自动进的全屏。返回是否退出了
+  bool cancelAutoFullScreen() {
+    final at = _autoFullScreenAt;
+    if (at == null ||
+        isManualFS ||
+        !isFullScreen.value ||
+        DateTime.now().difference(at) >= IOSFoldableHelper.foldSettleDuration) {
+      return false;
+    }
+    _autoFullScreenAt = null;
+    // 传入方向，全屏方向为【不改变当前方向】时也会恢复方向
+    triggerFullScreen(status: false, orientation: .portraitUp);
+    return true;
   }
 
   // 添加一个私有构造函数
@@ -765,7 +801,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             checkIsAutoRotate: checkIsAutoRotate,
             angleDegrees: Platform.isAndroid ? Pref.angleDegrees : null,
           )
-          .listen(_onOrientationChanged);
+          .listen(onOrientationChanged);
     }
 
     if (!Accounts.heartbeat.isLogin || Pref.historyPause) {
@@ -2154,7 +2190,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             showSystemBar();
           }
           final foldChanged = IOSFoldableHelper.consumePendingOrientation();
-          if (orientation == null && mode == .none && !foldChanged) {
+          // 内屏全屏时写过的单一方向的锁在内屏上不起作用，合上时却会先按它转
+          if (orientation == null &&
+              mode == .none &&
+              !foldChanged &&
+              !IOSFoldableHelper.isInnerDisplay) {
             return;
           }
           await resetScreenRotation();

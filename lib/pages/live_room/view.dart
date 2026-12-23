@@ -120,6 +120,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     liveController = Get.put(LiveRoomController(heroTag), tag: heroTag);
     plPlayerController = liveController.plPlayerController
       ..addStatusLister(playerListener);
+    _fullScreenWorker = ever(
+      plPlayerController.isFullScreen,
+      (_) => _updateVerticalBar(),
+    );
     _setPlayCallBack();
     if (plPlayerController.removeSafeArea) {
       hideSystemBar();
@@ -154,6 +158,36 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     appBarTop = plPlayerController.removeSafeArea
         ? 0.0
         : IOSNativeTabBar.appBarTop(context, safeTop: padding.top);
+    // 被盖住时开合、旋转也会走到这里，不能去改竖状态栏
+    if (_isOnTop) _updateVerticalBar();
+  }
+
+  // iPhone Duo：全屏时和视频页一样隐藏竖状态栏，否则里面的系统返回键浮在画面
+  // 上，还会挡住铺到它上面的锁定、截图按钮。只由最上层的页面来写，被弹出或
+  // 被盖住时交还，见 VerticalBarOwner
+  bool _isOnTop = false;
+  late final Worker _fullScreenWorker;
+
+  void _updateVerticalBar() {
+    if (_isOnTop && isFullScreen) {
+      IOSNativeTabBar.claimVerticalBar(this);
+    } else {
+      IOSNativeTabBar.releaseVerticalBar(this);
+    }
+  }
+
+  @override
+  void didPush() {
+    super.didPush();
+    // 订阅路由时（initState 里）调用，随后的 didChangeDependencies 会更新竖状态栏
+    _isOnTop = true;
+  }
+
+  @override
+  void didPop() {
+    _isOnTop = false;
+    _updateVerticalBar();
+    super.didPop();
   }
 
   void _onPushPopupRoute() {
@@ -169,6 +203,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void didPopNext() {
+    _isOnTop = true;
+    _updateVerticalBar();
     addObserverMobile(this);
     _onPopNext();
     super.didPopNext();
@@ -202,6 +238,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void didPushNext() {
+    _isOnTop = false;
+    _updateVerticalBar();
     removeObserverMobile(this);
     plPlayerController.removeStatusLister(playerListener);
     liveController
@@ -225,6 +263,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void dispose() {
+    _fullScreenWorker.dispose();
+    // 没经过 didPop 就被移除时（例如被替换成别的页面）交还竖状态栏
+    IOSNativeTabBar.releaseVerticalBar(this);
     removeObserverMobile(this);
     videoPlayerServiceHandler?.onVideoDetailDispose(heroTag);
     if (Platform.isAndroid && !plPlayerController.setSystemBrightness) {
@@ -248,6 +289,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (plPlayerController.visible = state == .resumed) {
+      // 回到前台时重新确认全屏时竖状态栏已隐藏
+      if (_isOnTop) _updateVerticalBar();
       if (!plPlayerController.showDanmaku) {
         liveController
           ..refreshMsgIfNeeded()
@@ -516,14 +559,18 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       _onPushPopupRoute();
       showModalBottomSheet(
         context: context,
-        useSafeArea: true,
+        // 全屏时竖状态栏已隐藏，弹窗和页面一样铺满它的位置
+        useSafeArea: IOSNativeTabBar.sheetUseSafeArea,
         clipBehavior: .hardEdge,
         isScrollControlled: true,
         constraints: const BoxConstraints(),
-        builder: (context) => ModalBottomSheetLayout.all(
-          child: ContributionRankPanel(
-            ruid: ruid,
-            roomId: liveController.roomId,
+        builder: (context) => IOSNativeTabBar.removeSideInsets(
+          context,
+          ModalBottomSheetLayout.all(
+            child: ContributionRankPanel(
+              ruid: ruid,
+              roomId: liveController.roomId,
+            ),
           ),
         ),
       ).whenComplete(_onPopPopupRoute);

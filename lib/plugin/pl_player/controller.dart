@@ -771,6 +771,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<void> _autoEnterFullScreen(DeviceOrientation orientation) async {
     // 刚开合时朝向值变了，不是用户转了手机：合上后只回到竖屏
     if (IOSFoldableHelper.isFoldSettling) return;
+    // 被别的页面盖住时，全屏会把眼前的页面转成横屏。current 只跟着页面走，
+    // 视频页上开着对话框、底部弹窗时照常
+    if (!_isVideoPage(Get.routing.current)) return;
     _autoFullScreenAt = DateTime.now();
     await triggerFullScreen(orientation: orientation, isManualFS: false);
     // 进全屏的途中开合了，那时 [cancelAutoFullScreen] 还没有全屏可退

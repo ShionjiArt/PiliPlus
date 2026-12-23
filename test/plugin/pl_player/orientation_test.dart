@@ -128,6 +128,31 @@ void main() {
     });
   });
 
+  group('视频页被别的页面盖住', () {
+    test('横过来不进全屏，回来后照常', () async {
+      Get.routing.current = '/member';
+      await rotate(DeviceOrientation.landscapeLeft);
+      expect(player.isFullScreen.value, isFalse);
+      expect(locks, isEmpty);
+
+      Get.routing.current = '/liveRoom';
+      await rotate(DeviceOrientation.landscapeRight);
+      expect(player.isFullScreen.value, isTrue);
+      await leaveFullScreen();
+    });
+
+    test('横屏适配开启时，眼前的页面仍跟着手机转', () async {
+      IOSFoldableHelper.debugIsIPhone = false;
+      await GStorage.setting.put(SettingBoxKey.horizontalScreen, true);
+      Get.routing.current = '/member';
+      await rotate(DeviceOrientation.landscapeLeft);
+      expect(player.isFullScreen.value, isFalse);
+      expect(locks, [
+        ['landscapeLeft'],
+      ]);
+    });
+  });
+
   group('展开', () {
     test('转手机不进全屏，也不写单一方向的锁', () async {
       resize(_inner);

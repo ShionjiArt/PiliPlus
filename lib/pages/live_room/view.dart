@@ -1,12 +1,14 @@
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/common/assets.dart';
+import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/extra_hittest_stack.dart';
 import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart';
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
+import 'package:PiliPlus/common/widgets/keep_alive_wrapper.dart';
 import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/rail_page_view.dart';
 import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
@@ -29,6 +31,7 @@ import 'package:PiliPlus/pages/live_room/superchat/superchat_panel.dart';
 import 'package:PiliPlus/pages/live_room/widgets/bottom_control.dart';
 import 'package:PiliPlus/pages/live_room/widgets/chat_panel.dart';
 import 'package:PiliPlus/pages/live_room/widgets/header_control.dart';
+import 'package:PiliPlus/pages/live_room/widgets/input_hint.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_player_layout.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_room_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/player_focus.dart';
@@ -119,6 +122,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     liveController = Get.put(LiveRoomController(heroTag), tag: heroTag);
     plPlayerController = liveController.plPlayerController
       ..addStatusLister(playerListener);
+    _fullScreenWorker = ever(
+      plPlayerController.isFullScreen,
+      (_) => _updateVerticalBar(),
+    );
     _setPlayCallBack();
     if (plPlayerController.removeSafeArea) {
       hideSystemBar();
@@ -153,6 +160,36 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     appBarTop = plPlayerController.removeSafeArea
         ? 0.0
         : IOSNativeTabBar.appBarTop(context, safeTop: padding.top);
+    // 被盖住时开合、旋转也会走到这里，不能去改竖状态栏
+    if (_isOnTop) _updateVerticalBar();
+  }
+
+  // iPhone Duo：全屏时和视频页一样隐藏竖状态栏，否则里面的系统返回键浮在画面
+  // 上，还会挡住铺到它上面的锁定、截图按钮。只由最上层的页面来写，被弹出或
+  // 被盖住时交还，见 VerticalBarOwner
+  bool _isOnTop = false;
+  late final Worker _fullScreenWorker;
+
+  void _updateVerticalBar() {
+    if (_isOnTop && isFullScreen) {
+      IOSNativeTabBar.claimVerticalBar(this);
+    } else {
+      IOSNativeTabBar.releaseVerticalBar(this);
+    }
+  }
+
+  @override
+  void didPush() {
+    super.didPush();
+    // 订阅路由时（initState 里）调用，随后的 didChangeDependencies 会更新竖状态栏
+    _isOnTop = true;
+  }
+
+  @override
+  void didPop() {
+    _isOnTop = false;
+    _updateVerticalBar();
+    super.didPop();
   }
 
   void _onPushPopupRoute() {
@@ -168,6 +205,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void didPopNext() {
+    _isOnTop = true;
+    _updateVerticalBar();
     addObserverMobile(this);
     _onPopNext();
     super.didPopNext();
@@ -201,6 +240,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void didPushNext() {
+    _isOnTop = false;
+    _updateVerticalBar();
     removeObserverMobile(this);
     plPlayerController.removeStatusLister(playerListener);
     liveController
@@ -224,6 +265,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void dispose() {
+    _fullScreenWorker.dispose();
+    // 没经过 didPop 就被移除时（例如被替换成别的页面）交还竖状态栏
+    IOSNativeTabBar.releaseVerticalBar(this);
     removeObserverMobile(this);
     videoPlayerServiceHandler?.onVideoDetailDispose(heroTag);
     if (Platform.isAndroid && !plPlayerController.setSystemBrightness) {
@@ -247,6 +291,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (plPlayerController.visible = state == .resumed) {
+      // 回到前台时重新确认全屏时竖状态栏已隐藏
+      if (_isOnTop) _updateVerticalBar();
       if (!plPlayerController.showDanmaku) {
         liveController
           ..refreshMsgIfNeeded()
@@ -513,16 +559,19 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   void _showRank() {
     if (liveController.ruid case final ruid?) {
       _onPushPopupRoute();
-      showModalBottomSheet(
+      IOSNativeTabBar.showSheet(
         context: context,
-        useSafeArea: true,
-        clipBehavior: .hardEdge,
         isScrollControlled: true,
         constraints: const BoxConstraints(),
         builder: (context) => ModalBottomSheetLayout.all(
-          child: ContributionRankPanel(
-            ruid: ruid,
-            roomId: liveController.roomId,
+          // showSheet 不能指定裁剪，在这里裁掉标签水波纹超出圆角的部分
+          child: ClipRRect(
+            clipBehavior: .hardEdge,
+            borderRadius: Style.bottomSheetRadius,
+            child: ContributionRankPanel(
+              ruid: ruid,
+              roomId: liveController.roomId,
+            ),
           ),
         ),
       ).whenComplete(_onPopPopupRoute);
@@ -696,6 +745,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   ];
 
   Widget _buildChatWidget({bool isPP = false}) {
+    final chat = LiveRoomChatPanel(
+      isPP: isPP,
+      liveRoomController: liveController,
+    );
+    if (!liveController.showSuperChat) return chat;
     // 左右切换时内容从竖状态栏（iPhone Duo）下面滑过
     return RailPageView(
       controller: liveController.pageController,
@@ -704,10 +758,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       horizontalDragGestureRecognizer:
           CustomHorizontalDragGestureRecognizer.new,
       children: [
-        LiveRoomChatPanel(
-          isPP: isPP,
-          liveRoomController: liveController,
-        ),
+        KeepAliveWrapper(child: chat),
         SuperChatPanel(controller: liveController),
       ],
     );
@@ -741,6 +792,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   }
 
   Widget _buildInputWidget() {
+    // 竖屏时输入栏是整宽，底色铺满，按钮让开左右安全区（iPhone Duo 合上时的
+    // 竖状态栏）。横屏时 LiveRoomLayout 已经让开
+    final sidePadding = _isPortraitSize ? padding : EdgeInsets.zero;
     final child = DecoratedBox(
       decoration: const BoxDecoration(
         color: Colours.white10,
@@ -748,7 +802,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         border: Border(top: BorderSide(color: Colours.white10)),
       ),
       child: Padding(
-        padding: const .only(top: 5, left: 10, right: 10),
+        padding: .only(
+          top: 5,
+          left: 10 + sidePadding.left,
+          right: 10 + sidePadding.right,
+        ),
         child: GestureDetector(
           behavior: .opaque,
           onTap: liveController.onSendDanmaku,
@@ -760,9 +818,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 spacing: 6,
                 children: [
                   Obx(_buildDmBtn),
-                  ?medalBtn,
-                  const Expanded(
-                    child: Text('发送弹幕', style: TextStyle(color: baseWhite)),
+                  Expanded(
+                    child: LiveInputHint(color: baseWhite, medal: medalBtn),
                   ),
                   likeBtn(),
                   SizedBox.square(
@@ -786,6 +843,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         ),
       ),
     );
+    // 指示当前是聊天还是醒目留言，关闭醒目留言时没有第二页
+    if (!liveController.showSuperChat) return child;
     return Stack(
       clipBehavior: .none,
       children: [

@@ -406,8 +406,10 @@ abstract final class IOSNativeTabBar {
         ?.notifier
         ?.value;
     if (region == null) return null;
+    // 展开与否按实际尺寸判断；MediaQuery 的尺寸已除以界面缩放，只用来比较
+    // 横竖，读它也让开合、旋转时重新判断
     final size = MediaQuery.sizeOf(context);
-    if (size.height <= size.width || size.shortestSide < 600) return null;
+    if (size.height <= size.width || !IOSFoldableHelper.isUnfolded) return null;
     // 顶部安全区已被外层用掉（不在屏幕顶边），或状态栏已隐藏
     if (MediaQuery.paddingOf(context).top < region.height - 0.5) return null;
     return EdgeInsets.only(

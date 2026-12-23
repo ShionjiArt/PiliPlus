@@ -243,6 +243,8 @@ class _MainAppState extends PopScopeState<MainApp>
   /// 这一行（见 [HomePage]），位置用系统给的 [IOSNativeTabBar.topBarRegion]。
   /// 普通 iPhone 的最短边不到 600，不会触发
   void _updateHomeTop() {
+    // 展开与否按实际尺寸判断，和其他地方一致；MediaQuery 的尺寸已除以界面
+    // 缩放，只用来比较横竖，读它也让开合、旋转时重新判断
     final size = MediaQuery.sizeOf(context);
     final region = IOSNativeTabBar.topBarRegion.value;
     final homeTop =
@@ -252,7 +254,7 @@ class _MainAppState extends PopScopeState<MainApp>
         _mainController.useBottomNav &&
         !_mainController.useStatusBarNav &&
         size.height > size.width &&
-        size.shortestSide >= 600;
+        IOSFoldableHelper.isUnfolded;
     final next = homeTop ? region : null;
     final changed = homeTop != _mainController.homeTopInStatusBar;
     // 首页监听它，开合、旋转时即使首页自己没有重建也会切换顶栏

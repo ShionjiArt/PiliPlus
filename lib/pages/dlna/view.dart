@@ -167,7 +167,14 @@ class _DLNAPageState extends State<DLNAPage> {
   void _startAirPlay() {
     final position =
         PlPlayerController.instance?.currentPosition ?? Duration.zero;
-    _lastDevice?.pause();
+    _pauseLastDevice();
+    // A DLNA cast still waiting for the TV must not start next to AirPlay.
+    _castId++;
+    setState(() {
+      _lastDevice = null;
+      _lastDeviceKey = null;
+      _isCasting = false;
+    });
     PlPlayerController.pauseIfExists();
     AirPlayHelper.start(
       url: _url,

@@ -9,6 +9,7 @@ const _player = ValueKey('player');
 
 // iPhone Duo 的窗口大小和竖状态栏宽度
 const _folded = Size(466, 678);
+const _unfoldedLandscape = Size(951, 669);
 const _rail = 84.0;
 
 void main() {
@@ -99,6 +100,44 @@ void main() {
       );
       expect(tester.getSize(find.byType(PageView)).width, _folded.width);
       expect(rect(tester, _chat).width, _folded.width - _rail);
+    });
+  });
+
+  group('横屏', () {
+    for (final (name, padding) in [
+      ('右边', const EdgeInsets.only(right: _rail)),
+      ('左边', const EdgeInsets.only(left: _rail)),
+    ]) {
+      testWidgets('竖状态栏在$name时按让开它之后的宽度分配', (tester) async {
+        await pump(tester, _unfoldedLandscape, padding: padding);
+        final player = rect(tester, _player);
+        final chat = rect(tester, _chat);
+        final input = rect(tester, _input);
+        expect(player.left, padding.left);
+        expect(player.width, moreOrLessEquals(867 * 0.7));
+        expect(chat.left, player.right);
+        expect(chat.width, moreOrLessEquals(867 * 0.3));
+        expect(chat.right, moreOrLessEquals(951 - padding.right));
+        expect(input.left, chat.left);
+        expect(input.width, chat.width);
+      });
+    }
+
+    testWidgets('没有左右安全区时和原来一样', (tester) async {
+      await pump(tester, _unfoldedLandscape);
+      expect(rect(tester, _player).left, 0);
+      expect(rect(tester, _player).width, moreOrLessEquals(951 * 0.7));
+      expect(rect(tester, _chat).right, moreOrLessEquals(951));
+    });
+
+    testWidgets('全屏时播放器铺满整个屏幕', (tester) async {
+      await pump(
+        tester,
+        _unfoldedLandscape,
+        padding: const EdgeInsets.only(right: _rail),
+        isFullScreen: true,
+      );
+      expect(rect(tester, _player), Offset.zero & _unfoldedLandscape);
     });
   });
 }

@@ -29,6 +29,7 @@ import 'package:PiliPlus/pages/live_room/superchat/superchat_panel.dart';
 import 'package:PiliPlus/pages/live_room/widgets/bottom_control.dart';
 import 'package:PiliPlus/pages/live_room/widgets/chat_panel.dart';
 import 'package:PiliPlus/pages/live_room/widgets/header_control.dart';
+import 'package:PiliPlus/pages/live_room/widgets/input_hint.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_player_layout.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_room_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/player_focus.dart';
@@ -767,9 +768,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 spacing: 6,
                 children: [
                   Obx(_buildDmBtn),
-                  ?medalBtn,
-                  const Expanded(
-                    child: Text('发送弹幕', style: TextStyle(color: baseWhite)),
+                  Expanded(
+                    child: LiveInputHint(color: baseWhite, medal: medalBtn),
                   ),
                   likeBtn(),
                   SizedBox.square(

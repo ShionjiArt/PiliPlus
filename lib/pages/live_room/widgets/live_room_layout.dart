@@ -269,39 +269,34 @@ class _RenderLiveRoomLayout extends RenderBox
 
       case .H:
         final player = this.player;
-        double playerWidth, playerHeight, rightWidth;
+        double playerX, playerWidth, playerHeight, rightWidth;
         if (isFullScreen) {
+          playerX = 0.0;
           playerWidth = maxWidth;
           playerHeight = maxHeight;
           rightWidth = 0.0;
         } else {
+          // 按让开左右安全区后的宽度分配，否则竖状态栏（iPhone Duo）的宽度
+          // 全从聊天区里扣，聊天区和输入栏放不下
+          playerX = padding.left;
           playerWidth =
-              clampDouble(maxHeight / maxWidth * 1.08, 0.56, 0.7) * maxWidth;
-          rightWidth = math.min(_kMaxChatWidth, maxWidth - playerWidth);
-          playerWidth = maxWidth - rightWidth;
-          rightWidth -= padding.right;
-          playerHeight = isFullScreen
-              ? maxHeight
-              : maxHeight - appBarSize.height - padding.bottom;
+              clampDouble(maxHeight / safeWidth * 1.08, 0.56, 0.7) * safeWidth;
+          rightWidth = math.min(_kMaxChatWidth, safeWidth - playerWidth);
+          playerWidth = safeWidth - rightWidth;
+          playerHeight = maxHeight - appBarSize.height - padding.bottom;
         }
-        playerSize = Size(
-          isFullScreen ? playerWidth : playerWidth - padding.left,
-          playerHeight,
-        );
+        playerSize = Size(playerWidth, playerHeight);
         player.layout(BoxConstraints.tight(playerSize));
-        setOffset(
-          player,
-          Offset(isFullScreen ? 0.0 : padding.left, appBarSize.height),
-        );
+        setOffset(player, Offset(playerX, appBarSize.height));
 
         if (!isFullScreen) {
+          final rightX = playerX + playerWidth;
+
           final input = this.input;
           inputSize = Size(rightWidth, _kInputHeight + padding.bottom);
           input.layout(BoxConstraints.tight(inputSize));
-          setOffset(input, Offset(playerWidth, maxHeight - inputSize.height));
-        }
+          setOffset(input, Offset(rightX, maxHeight - inputSize.height));
 
-        if (!isFullScreen) {
           final chatOffsetY = appBarSize.height;
           final chat = this.chat
             ..layout(
@@ -311,7 +306,7 @@ class _RenderLiveRoomLayout extends RenderBox
                     maxHeight - chatOffsetY - inputSize.height - _kChatPadding,
               ),
             );
-          setOffset(chat, Offset(playerWidth, chatOffsetY));
+          setOffset(chat, Offset(rightX, chatOffsetY));
         }
     }
   }

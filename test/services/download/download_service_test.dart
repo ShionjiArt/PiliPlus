@@ -61,7 +61,8 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
   final failFile = <int>{};
   final failAudio = <int>{};
 
-  /// 获取播放地址、下载时停住，等测试放行
+  /// 获取弹幕、获取播放地址、下载时停住，等测试放行
+  final holdDanmaku = <int, Completer<void>>{};
   final holdUrl = <int, Completer<void>>{};
   final holdFile = <int, Completer<void>>{};
 
@@ -88,7 +89,10 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
   Future<bool> downloadDanmaku({
     required BiliDownloadEntryInfo entry,
     bool isUpdate = false,
-  }) async => !failDanmaku.contains(entry.cid);
+  }) async {
+    await holdDanmaku[entry.cid]?.future;
+    return !failDanmaku.contains(entry.cid);
+  }
 
   @override
   Future<BiliDownloadMediaInfo> getMediaInfo(
@@ -149,7 +153,7 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
     Object last;
     do {
       last = state();
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
     } while (state() != last);
   }
 }
@@ -320,5 +324,103 @@ void main() {
       expect(service.curDownload.value, isNull);
       expect(service.queue, {2: DownloadStatus.wait});
     });
+  });
+
+  group('准备期间暂停', () {
+    late _FakeService service;
+
+    setUp(() => service = _FakeService()..addWaiting([1, 2]));
+
+    Future<void> pause() =>
+        service.cancelDownload(isDelete: false, downloadNext: false);
+
+    const paused = {1: DownloadStatus.pause, 2: DownloadStatus.wait};
+
+    test('获取弹幕时暂停，不会接着获取播放地址', () async {
+      final hold = service.holdDanmaku[1] = Completer();
+      service.queueDownload(service.entry(1));
+      await service.settle();
+      await pause();
+      hold.complete();
+      await service.settle();
+
+      expect(service.queue, paused);
+      expect(service.fetched, isEmpty);
+    });
+
+    test('获取播放地址时暂停，不会接着下载', () async {
+      final hold = service.holdUrl[1] = Completer();
+      service.queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.entry(1).status, DownloadStatus.getPlayUrl);
+      await pause();
+      expect(service.queue, paused);
+      hold.complete();
+      await service.settle();
+
+      expect(service.queue, paused);
+      expect(service.requests, isEmpty);
+    });
+
+    test('暂停后准备失败，仍是暂停，也不会开始下一个', () async {
+      final hold = service.holdUrl[1] = Completer();
+      service
+        ..failUrl.add(1)
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      await pause();
+      hold.complete();
+      await service.settle();
+
+      expect(service.queue, paused);
+      expect(service.fetched, [1]);
+    });
+
+    test('暂停后马上点继续，能正常下完', () async {
+      final hold = service.holdUrl[1] = Completer();
+      service.queueDownload(service.entry(1));
+      await service.settle();
+      await pause();
+      service.queueDownload(service.entry(1));
+      hold.complete();
+      await service.settle();
+
+      expect(service.fetched.take(2), [1, 1]);
+      expect(service.requests, ['video/1', 'video/2']);
+      expect(service.completed, unorderedEquals([1, 2]));
+    });
+
+    test('准备期间删除，不会再开始下载，也不留下目录', () async {
+      final hold = service.holdUrl[1] = Completer();
+      final entry = service.entry(1);
+      service.queueDownload(entry);
+      await service.settle();
+      await service.deleteDownload(
+        entry: entry,
+        removeQueue: true,
+        downloadNext: false,
+      );
+      hold.complete();
+      await service.settle();
+
+      expect(service.requests, isEmpty);
+      expect(Directory(entry.entryDirPath).existsSync(), isFalse);
+      expect(service.queue, {2: DownloadStatus.wait});
+    });
+  });
+
+  test('继续下载时目录已被删掉，重新建好再下载', () async {
+    final service = _FakeService()..addWaiting([1]);
+    final entry = service.entry(1);
+    Directory(entry.pageDirPath).deleteSync(recursive: true);
+    service.queueDownload(entry);
+    await service.settle();
+
+    expect(service.completed, [1]);
+    expect(File('${entry.entryDirPath}/80/video.m4s').lengthSync(), 3);
+    final json = jsonDecode(
+      File('${entry.entryDirPath}/entry.json').readAsStringSync(),
+    );
+    expect(json['is_completed'], isTrue);
   });
 }

@@ -49,6 +49,10 @@ class DownloadService extends GetxService {
   static const _maxFailuresInRow = 2;
   int _failuresInRow = 0;
 
+  /// 每次暂停、取消时加一。[_startDownload] 每个 await 之后和开始时比较，
+  /// 变了说明准备期间被暂停或删除了，不再往下走，也不改状态
+  int _generation = 0;
+
   final _downloadLock = Lock();
 
   final flagNotifier = SetNotifier();
@@ -640,15 +644,20 @@ class DownloadService extends GetxService {
       );
 
   Future<void> _startDownload(BiliDownloadEntryInfo entry) async {
+    final generation = _generation;
+    bool isStale() => generation != _generation;
     try {
       // 缓存目录可能被用户用「文件」App 删掉了，重新建好再继续
       final entryDir = Directory(entry.entryDirPath);
       if (!entryDir.existsSync()) {
         await entryDir.create(recursive: true);
         await _updateBiliDownloadEntryJson(entry);
+        if (isStale()) return;
       }
 
-      if (!await downloadDanmaku(entry: entry)) {
+      final hasDanmaku = await downloadDanmaku(entry: entry);
+      if (isStale()) return;
+      if (!hasDanmaku) {
         _onFailed(DownloadStatus.failDanmaku);
         return;
       }
@@ -665,12 +674,14 @@ class DownloadService extends GetxService {
 
       final qaBefore = entry.preferedVideoQuality;
       final mediaFileInfo = await getMediaInfo(entry);
+      if (isStale()) return;
       if (qaBefore != entry.preferedVideoQuality) waitDownloadQueue.refresh();
 
       // pgc segments, volume
       if ((noSegmentBefore && entry.segments != null) ||
           (noVolumeBefore && entry.volume != null)) {
         await _updateBiliDownloadEntryJson(entry);
+        if (isStale()) return;
       }
 
       final videoDir = Directory(path.join(entry.entryDirPath, entry.typeTag));
@@ -686,7 +697,8 @@ class DownloadService extends GetxService {
         if (cachePlayInfo) updatePlayInfo(entry),
       ]);
 
-      if (curDownload.value?.cid != entry.cid) {
+      // 从这里到建好下载器之间不能有 await
+      if (isStale() || curDownload.value?.cid != entry.cid) {
         return;
       }
 
@@ -735,7 +747,7 @@ class DownloadService extends GetxService {
       if (kDebugMode) {
         debugPrint('get download url error: $e\n\n$s');
       }
-      _onFailed(DownloadStatus.failPlayUrl);
+      if (!isStale()) _onFailed(DownloadStatus.failPlayUrl);
     }
   }
 
@@ -747,8 +759,6 @@ class DownloadService extends GetxService {
 
   /// 当前条目下载失败（暂停和取消不算）：接着开始下一个等待中的
   void _onFailed(DownloadStatus status) {
-    // 准备期间被删除了
-    if (curDownload.value == null) return;
     _updateCurStatus(status);
     if (++_failuresInRow >= _maxFailuresInRow) return;
     if (_firstWaiting case final entry?) {
@@ -955,6 +965,7 @@ class DownloadService extends GetxService {
     required bool isDelete,
     bool downloadNext = true,
   }) async {
+    _generation++;
     await _downloadManager?.cancel(isDelete: isDelete);
     await _audioDownloadManager?.cancel(isDelete: isDelete);
     _downloadManager = null;

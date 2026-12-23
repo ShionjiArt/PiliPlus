@@ -14,6 +14,7 @@ import 'package:PiliPlus/pages/dynamics_mention/widgets/item.dart';
 import 'package:PiliPlus/pages/search/controller.dart' show DebounceStreamState;
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
+import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,28 +36,49 @@ class DynMentionPanel extends StatefulWidget {
     ValueChanged<double>? onCachePos,
     MentionItem? top,
   }) {
-    return showModalBottomSheet(
+    var snapSizes = const [_size];
+    return IOSNativeTabBar.showSheet(
       context: Get.context!,
-      useSafeArea: true,
       isScrollControlled: true,
       constraints: const BoxConstraints(),
       builder: (context) => ModalBottomSheetLayout.width(
-        child: DraggableScrollableSheet(
-          expand: false,
-          snap: true,
-          minChildSize: 0,
-          maxChildSize: 1,
-          initialChildSize: offset == 0 ? 0.65 : 1,
-          initialScrollOffset: offset,
-          snapSizes: const [0.65],
-          builder: (context, scrollController) => DynMentionPanel(
-            scrollController: scrollController,
-            onCachePos: onCachePos,
-            top: top,
-          ),
+        child: ValueListenableBuilder(
+          valueListenable: IOSNativeTabBar.verticalBarHidden,
+          builder: (context, _, _) {
+            // 换了列表（哪怕值一样）面板就会重新吸附，中断正在进行的拖动；
+            // 键盘动画的每一帧都会走到这里，所以比例没变时沿用原来的
+            final size = _initialSize(context);
+            if (size != snapSizes.single) snapSizes = [size];
+            return DraggableScrollableSheet(
+              expand: false,
+              snap: true,
+              minChildSize: 0,
+              maxChildSize: 1,
+              initialChildSize: offset == 0 ? size : 1,
+              initialScrollOffset: offset,
+              snapSizes: snapSizes,
+              builder: (context, scrollController) => DynMentionPanel(
+                scrollController: scrollController,
+                onCachePos: onCachePos,
+                top: top,
+              ),
+            );
+          },
         ),
       ),
     );
+  }
+
+  /// 面板默认占的高度
+  static const _size = 0.65;
+
+  /// 合上竖屏的视频页里弹窗顶部要为摄像头让出一截，按剩下的高度算会矮一些，
+  /// 弹出键盘时盖住搜索框，所以把比例调高补回来
+  static double _initialSize(BuildContext context) {
+    final inset = IOSNativeTabBar.sheetCameraInset(context);
+    if (inset == 0) return _size;
+    final height = MediaQuery.sizeOf(context).height;
+    return _size * height / (height - inset);
   }
 
   @override

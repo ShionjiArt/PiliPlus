@@ -24,6 +24,7 @@ import 'package:PiliPlus/utils/ios/native_tab_tools.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -110,7 +111,7 @@ class _MainAppState extends PopScopeState<MainApp>
     final attached = await IOSNativeTabBar.attach(
       tabs: tabs,
       selected: _mainController.selectedIndex.value,
-      onSelect: _mainController.setIndex,
+      onSelect: _onSelectNativeTab,
     );
     if (!attached || !mounted) return;
     _nativeTabBarWorkers.addAll([
@@ -139,6 +140,22 @@ class _MainAppState extends PopScopeState<MainApp>
     });
   }
 
+  /// 主页面上面是否什么都没盖着，弹窗也算盖着（[_isCurrent] 只看页面）。
+  /// 不用 ModalRoute.of：它会让整个主页面在每次打开、关闭弹窗时重建
+  bool get _isCurrentRoute =>
+      IOSNativeTabBar.navigationObserver.pageOf(context)?.isCurrent ?? true;
+
+  /// 系统标签栏在 Flutter 视图外面，弹窗的遮罩挡不住它。开着弹窗时不切换页面，
+  /// 把系统标签栏已经改掉的选中改回来
+  void _onSelectNativeTab(int index) {
+    if (!mounted) return;
+    if (_isCurrentRoute) {
+      _mainController.setIndex(index);
+    } else {
+      IOSNativeTabBar.setSelected(_mainController.selectedIndex.value);
+    }
+  }
+
   List<NativeTabTool>? _sentTools;
 
   /// iPhone Duo 的一级页面在竖状态栏顶部显示搜索、消息和头像。首页顶部的
@@ -158,7 +175,7 @@ class _MainAppState extends PopScopeState<MainApp>
 
   Future<void> _onTool(String id) async {
     // 这些按钮只在一级页面显示，这里再确认一次，避免点击晚到时叠开页面
-    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (!mounted || !_isCurrentRoute) return;
     switch (id) {
       case 'search':
         Get.toNamed(
@@ -208,13 +225,14 @@ class _MainAppState extends PopScopeState<MainApp>
 
   void _updateNavMode() {
     // iPhone Duo 的系统状态栏位于右侧竖条（安全区约 84pt），导航放入其中；
-    // 普通 iPhone 横屏时灵动岛一侧的安全区约 60pt，不会触发
+    // 普通 iPhone 横屏时灵动岛一侧的安全区约 60pt，不会触发。_padding 已除以
+    // 界面缩放，换算回原生 pt 再比较，否则缩小界面后普通 iPhone 也会被误认
     _mainController.useStatusBarNav =
         !_mainController.useNativeTabBar &&
         !_mainController.useSideBar &&
         IOSFoldableHelper.isIPhone &&
         _mainController.navigationBars.length > 1 &&
-        _padding.right >= 72;
+        _padding.right * Pref.uiScale >= IOSNativeTabBar.verticalBarMinInset;
     // 系统标签栏或竖状态栏接管导航时，useBottomNav 恒为真，页面按手机布局
     // 显示顶部搜索栏（见 MainController.useBottomNav）
     if (!_mainController.useSideBar) {
@@ -227,6 +245,8 @@ class _MainAppState extends PopScopeState<MainApp>
   /// 这一行（见 [HomePage]），位置用系统给的 [IOSNativeTabBar.topBarRegion]。
   /// 普通 iPhone 的最短边不到 600，不会触发
   void _updateHomeTop() {
+    // 展开与否按实际尺寸判断，和其他地方一致；MediaQuery 的尺寸已除以界面
+    // 缩放，只用来比较横竖，读它也让开合、旋转时重新判断
     final size = MediaQuery.sizeOf(context);
     final region = IOSNativeTabBar.topBarRegion.value;
     final homeTop =
@@ -236,7 +256,7 @@ class _MainAppState extends PopScopeState<MainApp>
         _mainController.useBottomNav &&
         !_mainController.useStatusBarNav &&
         size.height > size.width &&
-        size.shortestSide >= 600;
+        IOSFoldableHelper.isUnfolded;
     final next = homeTop ? region : null;
     final changed = homeTop != _mainController.homeTopInStatusBar;
     // 首页监听它，开合、旋转时即使首页自己没有重建也会切换顶栏

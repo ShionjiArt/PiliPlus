@@ -27,11 +27,29 @@ class _HomePageState extends CommonPageState<HomePage>
   final _homeController = Get.putOrFind(HomeController.new);
   final _mainController = Get.find<MainController>();
 
+  /// 有竖状态栏（iPhone Duo）时首页顶部没有搜索栏那一行，没有东西能跟着收起，
+  /// 不能再抵消列表的滚动，否则每次换方向都要白滑一段
   @override
-  bool get needsCorrection => _homeController.hideTopBar;
+  bool get needsCorrection =>
+      _homeController.hideTopBar && !IOSNativeTabBar.toolsShown.value;
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    IOSNativeTabBar.toolsShown.addListener(_onToolsShown);
+  }
+
+  @override
+  void dispose() {
+    IOSNativeTabBar.toolsShown.removeListener(_onToolsShown);
+    super.dispose();
+  }
+
+  /// 没有这一行时滚动仍会累积收起的高度，开合后这一行重新出现时要是展开的
+  void _onToolsShown() => _mainController.barOffset?.value = 0.0;
 
   @override
   void didChangeDependencies() {

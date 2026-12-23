@@ -60,7 +60,8 @@ void imageSaveDialog({
         final colorScheme = ColorScheme.of(context);
         // 不是普通对话框，自己让开 iPhone Duo 的竖状态栏，规则同
         // [IOSNativeTabBar.dialogSafeArea]：显示时在它旁边居中；隐藏时（视频页）
-        // 在整个屏幕里居中，两边都碰不到它一端的摄像头
+        // 在整个屏幕里居中，两边都碰不到它一端的摄像头。竖版封面窄，在整个屏幕里
+        // 居中也碰不到，不用让，让了反而变小
         return ValueListenableBuilder<bool>(
           valueListenable: IOSNativeTabBar.verticalBarHidden,
           builder: (context, hidden, child) {
@@ -70,9 +71,11 @@ void imageSaveDialog({
               math.max(padding.left, padding.right) - _coverSideMargin,
             );
             return Padding(
-              padding: hidden
-                  ? .symmetric(horizontal: side)
-                  : .only(left: padding.left, right: padding.right),
+              padding: switch (type) {
+                .portrait => .zero,
+                .landscape when hidden => .symmetric(horizontal: side),
+                .landscape => .only(left: padding.left, right: padding.right),
+              },
               child: child,
             );
           },

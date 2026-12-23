@@ -297,6 +297,7 @@ void main() {
     WidgetTester tester, {
     Size size = screen,
     FakeViewPadding padding = const FakeViewPadding(right: 84, bottom: 34),
+    bool pgc = false,
   }) async {
     tester.view
       ..physicalSize = size
@@ -305,7 +306,11 @@ void main() {
       ..viewPadding = padding;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const GetMaterialApp(home: Scaffold()));
-    imageSaveDialog(title: null, cover: null, bvid: 'BV1');
+    (pgc ? showPgcCover : imageSaveDialog)(
+      title: null,
+      cover: null,
+      bvid: 'BV1',
+    );
     await tester.pumpAndSettle();
     return coverRect(tester);
   }
@@ -323,6 +328,29 @@ void main() {
     expect(coverRect(tester).right, screen.width - 84);
     expect(tester.element(cover), same(element));
   });
+
+  // 番剧、影视的竖版封面本来就碰不到竖状态栏，大小不能变
+  for (final (name, size, padding) in [
+    ('folded portrait', screen, const FakeViewPadding(right: 84, bottom: 34)),
+    ('folded landscape', const Size(678, 466), landscapeBar),
+  ]) {
+    testWidgets('a portrait cover keeps its size in $name', (tester) async {
+      final rect = await openCover(
+        tester,
+        size: size,
+        padding: padding,
+        pgc: true,
+      );
+      expect(rect.width, moreOrLessEquals(466 * 0.8 * 0.75 - 24));
+      expect(rect.center.dx, size.width / 2);
+      expect(rect.left, greaterThanOrEqualTo(padding.left));
+      expect(rect.right, lessThanOrEqualTo(size.width - padding.right));
+
+      IOSNativeTabBar.verticalBarHidden.value = true;
+      await tester.pumpAndSettle();
+      expect(coverRect(tester), rect);
+    });
+  }
 
   testWidgets('the cover card is unchanged on a normal iPhone', (tester) async {
     final rect = await openCover(

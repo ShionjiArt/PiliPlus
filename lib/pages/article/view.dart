@@ -87,8 +87,10 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
   @override
   dynamic get arguments => {'id': controller.id};
 
+  /// 不为空时，竖屏的列表以评论为中心，打开就停在评论；正文在它上面，要倒序
+  /// 排列。横屏时评论在右栏，正文照常从头排
   UniqueKey? _centerKey;
-  bool get reverse => _centerKey != null;
+  bool get reverse => isPortrait && _centerKey != null;
 
   @override
   void initState() {
@@ -101,6 +103,19 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
       _centerKey = UniqueKey();
     }
     super.initState();
+  }
+
+  @override
+  bool onNotification(UserScrollNotification notification) {
+    // 横屏时读过左栏的正文，转回竖屏就停在正文的位置，不再跳到评论
+    if (!isPortrait &&
+        _centerKey != null &&
+        notification.metrics.axis == .vertical &&
+        notification.context?.findAncestorWidgetOfExactType<SelectionArea>() !=
+            null) {
+      _centerKey = null;
+    }
+    return super.onNotification(notification);
   }
 
   @override
@@ -149,7 +164,6 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
       );
     }
 
-    _centerKey = null;
     return DynLayout(
       left: SelectionArea(
         child: CustomScrollView(
@@ -166,6 +180,7 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
         body: refreshIndicator(
           onRefresh: controller.onRefresh,
           child: CustomScrollView(
+            key: const PageStorageKey('articleReply'),
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               buildReplyHeader(),

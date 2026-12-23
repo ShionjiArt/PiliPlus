@@ -285,6 +285,47 @@ void main() {
   group('失败后接着下载下一个', () {
     late _FakeService service;
 
+  group('删除一个分P', () {
+    late DownloadService service;
+    late List<BiliDownloadEntryInfo> entries;
+
+    setUp(() {
+      entries = [
+        for (final cid in [1, 2]) _create(downloadPath, cid, done: true),
+      ];
+      service = DownloadService()..downloadList.addAll(entries);
+    });
+
+    bool exists(String path) => Directory(path).existsSync();
+
+    test('它的目录已经在「文件」App 里删掉时，不动同一视频的其他分P', () async {
+      final [first, second] = entries;
+      Directory(first.entryDirPath).deleteSync(recursive: true);
+      await service.deleteDownload(entry: first, removeList: true);
+      expect(service.downloadList, [second]);
+      expect(File('${second.entryDirPath}/entry.json').existsSync(), isTrue);
+    });
+
+    test('分P都删完后，视频目录也删掉', () async {
+      final [first, second] = entries;
+      await service.deleteDownload(entry: first, removeList: true);
+      expect(exists(first.entryDirPath), isFalse);
+      expect(exists(second.entryDirPath), isTrue);
+      await service.deleteDownload(entry: second, removeList: true);
+      expect(exists(second.pageDirPath), isFalse);
+      expect(exists(downloadPath), isTrue);
+    });
+
+    test('多选时同时删几个，视频目录也删掉', () async {
+      await Future.wait([
+        for (final entry in entries)
+          service.deleteDownload(entry: entry, removeList: true),
+      ]);
+      expect(service.downloadList, isEmpty);
+      expect(exists(entries.first.pageDirPath), isFalse);
+    });
+  });
+
     setUp(() => service = _FakeService());
 
     test('各种失败都会继续', () async {

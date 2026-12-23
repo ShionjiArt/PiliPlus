@@ -980,17 +980,10 @@ class DownloadService extends GetxService {
         downloadNext: downloadNext,
       );
     }
-    final downloadDir = Directory(entry.pageDirPath);
-    if (downloadDir.existsSync()) {
-      if (!await downloadDir.lengthGte(2)) {
-        await downloadDir.tryDel(recursive: true);
-      } else {
-        final entryDir = Directory(entry.entryDirPath);
-        if (entryDir.existsSync()) {
-          await entryDir.tryDel(recursive: true);
-        }
-      }
-    }
+    await Directory(entry.entryDirPath).tryDel(recursive: true);
+    // 不带 recursive，只删得掉空目录：这个分P可能已经被用户在「文件」App 里删了，
+    // 视频目录里剩下的是别的分P
+    await Directory(entry.pageDirPath).tryDel();
     if (refresh) {
       flagNotifier.refresh();
     }

@@ -110,7 +110,7 @@ class _MainAppState extends PopScopeState<MainApp>
     final attached = await IOSNativeTabBar.attach(
       tabs: tabs,
       selected: _mainController.selectedIndex.value,
-      onSelect: _mainController.setIndex,
+      onSelect: _onSelectNativeTab,
     );
     if (!attached || !mounted) return;
     _nativeTabBarWorkers.addAll([
@@ -139,6 +139,22 @@ class _MainAppState extends PopScopeState<MainApp>
     });
   }
 
+  /// 主页面上面是否什么都没盖着，弹窗也算盖着（[_isCurrent] 只看页面）。
+  /// 不用 ModalRoute.of：它会让整个主页面在每次打开、关闭弹窗时重建
+  bool get _isCurrentRoute =>
+      IOSNativeTabBar.navigationObserver.pageOf(context)?.isCurrent ?? true;
+
+  /// 系统标签栏在 Flutter 视图外面，弹窗的遮罩挡不住它。开着弹窗时不切换页面，
+  /// 把系统标签栏已经改掉的选中改回来
+  void _onSelectNativeTab(int index) {
+    if (!mounted) return;
+    if (_isCurrentRoute) {
+      _mainController.setIndex(index);
+    } else {
+      IOSNativeTabBar.setSelected(_mainController.selectedIndex.value);
+    }
+  }
+
   List<NativeTabTool>? _sentTools;
 
   /// iPhone Duo 的一级页面在竖状态栏顶部显示搜索、消息和头像。首页顶部的
@@ -158,7 +174,7 @@ class _MainAppState extends PopScopeState<MainApp>
 
   Future<void> _onTool(String id) async {
     // 这些按钮只在一级页面显示，这里再确认一次，避免点击晚到时叠开页面
-    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (!mounted || !_isCurrentRoute) return;
     switch (id) {
       case 'search':
         Get.toNamed(

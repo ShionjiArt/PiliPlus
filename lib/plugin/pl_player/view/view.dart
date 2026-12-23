@@ -372,7 +372,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   }
 
   // 动态构建底部控制条
-  Widget buildBottomControl() {
+  Widget buildBottomControl(double playerWidth) {
     final videoDetail = introController.videoDetail.value;
     final isSeason = videoDetail.ugcSeason != null;
     final isPart = videoDetail.hasParts;
@@ -846,8 +846,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       if (plPlayerController.isFileSource || anySeason) .skip,
     ];
 
-    final flag = isFullScreen || plPlayerController.isDesktopPip;
-    //|| maxWidth >= 500; // TODO(dom): refa
+    // 上游重构后拿不到播放器宽度，去掉了这里的 maxWidth >= 500（留了 TODO），
+    // 展开后不全屏时就没有「画面比例」和「画质」。改由 BottomControl 量出宽度
+    // 传进来，上游补回后删掉
+    final flag =
+        isFullScreen || plPlayerController.isDesktopPip || playerWidth >= 500;
     final List<BottomControlType> userSpecifyItemRight = [
       if (isNotFileSource && plPlayerController.showDmChart) .dmChart,
       if (plPlayerController.isAnim) .superResolution,

@@ -30,7 +30,9 @@ class BottomControl extends StatelessWidget {
   /// vertical status bar. Only the side with its camera at the bottom end
   /// ([ViewSafeArea.bottomCameraInset]) is left out by both.
   final bool removeSafeArea;
-  final ValueGetter<Widget> buildBottomControl;
+
+  /// Builds the row of buttons for the given width of the player.
+  final Widget Function(double playerWidth) buildBottomControl;
   final VideoDetailController videoDetailController;
 
   void onDragStart(ThumbDragDetails duration) {
@@ -75,7 +77,12 @@ class BottomControl extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    // Outside every padding, so this is the width of the player.
+    builder: (context, constraints) => _build(context, constraints.maxWidth),
+  );
+
+  Widget _build(BuildContext context, double playerWidth) {
     final colorScheme = ColorScheme.of(context);
     final primary = colorScheme.isLight
         ? colorScheme.inversePrimary
@@ -158,12 +165,12 @@ class BottomControl extends StatelessWidget {
             ),
           ),
           if (removeSafeArea)
-            buildBottomControl()
+            buildBottomControl(playerWidth)
           else
             ViewSafeArea.horizontal(
               overVerticalBar: true,
               avoidBottomCamera: true,
-              child: buildBottomControl(),
+              child: buildBottomControl(playerWidth),
             ),
         ],
       ),

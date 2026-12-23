@@ -741,6 +741,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   }
 
   Widget _buildInputWidget() {
+    // 竖屏时输入栏是整宽，底色铺满，按钮让开左右安全区（iPhone Duo 合上时的
+    // 竖状态栏）。横屏时 LiveRoomLayout 已经让开
+    final sidePadding = _isPortraitSize ? padding : EdgeInsets.zero;
     final child = DecoratedBox(
       decoration: const BoxDecoration(
         color: Colours.white10,
@@ -748,7 +751,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         border: Border(top: BorderSide(color: Colours.white10)),
       ),
       child: Padding(
-        padding: const .only(top: 5, left: 10, right: 10),
+        padding: .only(
+          top: 5,
+          left: 10 + sidePadding.left,
+          right: 10 + sidePadding.right,
+        ),
         child: GestureDetector(
           behavior: .opaque,
           onTap: liveController.onSendDanmaku,

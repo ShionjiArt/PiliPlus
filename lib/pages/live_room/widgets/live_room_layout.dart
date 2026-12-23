@@ -203,6 +203,11 @@ class _RenderLiveRoomLayout extends RenderBox
               : .PH
         : .H;
 
+    // 聊天区让开左右安全区（iPhone Duo 的竖状态栏）。竖屏时宽度正好是屏幕减去
+    // 竖状态栏，RailPageView 左右切换时才会延伸到它下面。竖屏时输入栏仍是整宽，
+    // 底色铺满，按钮在 _buildInputWidget 里让开
+    final safeWidth = maxWidth - padding.horizontal;
+
     switch (layoutType) {
       case .PP:
         if (!isFullScreen) {
@@ -222,11 +227,14 @@ class _RenderLiveRoomLayout extends RenderBox
           final chatHeight = maxHeight * 0.32;
           final chat = this.chat
             ..layout(
-              BoxConstraints.tightFor(width: maxWidth, height: chatHeight),
+              BoxConstraints.tightFor(width: safeWidth, height: chatHeight),
             );
           setOffset(
             chat,
-            Offset(0.0, maxHeight - inputSize.height - 55 - chatHeight),
+            Offset(
+              padding.left,
+              maxHeight - inputSize.height - 55 - chatHeight,
+            ),
           );
         }
 
@@ -251,12 +259,12 @@ class _RenderLiveRoomLayout extends RenderBox
           final chat = this.chat
             ..layout(
               BoxConstraints.tightFor(
-                width: maxWidth,
+                width: safeWidth,
                 height:
                     maxHeight - chatOffsetY - inputSize.height - _kChatPadding,
               ),
             );
-          setOffset(chat, Offset(0.0, chatOffsetY));
+          setOffset(chat, Offset(padding.left, chatOffsetY));
         }
 
       case .H:

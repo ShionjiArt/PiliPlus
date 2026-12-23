@@ -27,7 +27,8 @@ class BottomControl extends StatelessWidget {
 
   /// Whether the buttons may extend into the left and right insets. The
   /// progress bar always does, and so do the buttons over iPhone Duo's
-  /// vertical status bar: its camera is only at the top.
+  /// vertical status bar. Only the side with its camera at the bottom end
+  /// ([ViewSafeArea.bottomCameraInset]) is left out by both.
   final bool removeSafeArea;
   final ValueGetter<Widget> buildBottomControl;
   final VideoDetailController videoDetailController;
@@ -87,13 +88,17 @@ class BottomControl extends StatelessWidget {
         controller.showSeekPreview &&
         !controller.isFileSource;
 
+    final cameraInset = removeSafeArea
+        ? 0.0
+        : ViewSafeArea.bottomCameraInset(context);
+
     return Padding(
       padding: const .symmetric(horizontal: 10, vertical: 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 7),
+            padding: EdgeInsets.fromLTRB(10, 0, 10 + cameraInset, 7),
             child: Obx(
               () => Offstage(
                 offstage: !controller.showControls.value,
@@ -157,6 +162,7 @@ class BottomControl extends StatelessWidget {
           else
             ViewSafeArea.horizontal(
               overVerticalBar: true,
+              avoidBottomCamera: true,
               child: buildBottomControl(),
             ),
         ],

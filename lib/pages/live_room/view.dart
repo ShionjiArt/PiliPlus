@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/common/assets.dart';
+import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/extra_hittest_stack.dart';
 import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
@@ -558,16 +559,15 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   void _showRank() {
     if (liveController.ruid case final ruid?) {
       _onPushPopupRoute();
-      showModalBottomSheet(
+      IOSNativeTabBar.showSheet(
         context: context,
-        // 全屏时竖状态栏已隐藏，弹窗和页面一样铺满它的位置
-        useSafeArea: IOSNativeTabBar.sheetUseSafeArea,
-        clipBehavior: .hardEdge,
         isScrollControlled: true,
         constraints: const BoxConstraints(),
-        builder: (context) => IOSNativeTabBar.removeSideInsets(
-          context,
-          ModalBottomSheetLayout.all(
+        builder: (context) => ModalBottomSheetLayout.all(
+          // showSheet 不能指定裁剪，在这里裁掉标签水波纹超出圆角的部分
+          child: ClipRRect(
+            clipBehavior: .hardEdge,
+            borderRadius: Style.bottomSheetRadius,
             child: ContributionRankPanel(
               ruid: ruid,
               roomId: liveController.roomId,

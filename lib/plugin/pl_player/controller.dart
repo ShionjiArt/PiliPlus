@@ -1,7 +1,7 @@
 import 'dart:async' show StreamController, StreamSubscription, Timer;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show Platform;
-import 'dart:math' show max, min;
+import 'dart:math' show max, min, pow;
 import 'dart:ui' as ui;
 
 import 'package:PiliPlus/common/assets.dart';
@@ -1123,10 +1123,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     );
 
     // >100% 的音量走 af 增益+限幅，避免直接放大 mpv volume 导致削波
-    await setVolumeCapped(
-      player,
-      PlatformUtils.isMobile ? Pref.playerVolume / 100 : volume.value,
-    );
+    await setVolumeCapped(player, _mpvVolume);
 
     assert(_videoController == null);
 
@@ -1290,6 +1287,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     _systemLoadedGen = gen;
     _systemStoppedAt = null;
+    applyPlayerVolume();
     usingSystemPlayer.value = true;
     return true;
   }
@@ -2157,6 +2155,28 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         setting.put(SettingBoxKey.desktopVolume, volume.toPrecision(3));
       }
     });
+  }
+
+  double get _mpvVolume => isMuted
+      ? 0
+      : PlatformUtils.isMobile
+      ? Pref.playerVolume / 100
+      : volume.value;
+
+  /// AVPlayer 的音量是线性的，mpv 的是三次方曲线（见 [setVolumeCapped]），换算后
+  /// 两种播放器一样响。AVPlayer 最高 100%
+  double get _systemVolume =>
+      isMuted ? 0 : pow(min(Pref.playerVolume / 100, 1), 3).toDouble();
+
+  /// 按「播放器音量」和是否静音设置两种播放器。mpv 空闲时也设，换回去时才对
+  void applyPlayerVolume() {
+    setVolumeCapped(_videoPlayerController, _mpvVolume);
+    _systemPlayer?.setVolume(_systemVolume);
+  }
+
+  void setMuted(bool muted) {
+    isMuted = muted;
+    applyPlayerVolume();
   }
 
   /// Toggle Change the videofit accordingly

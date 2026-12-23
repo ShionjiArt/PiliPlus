@@ -9,6 +9,7 @@ import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/system_player_video.dart';
 import 'package:PiliPlus/services/audio_session.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -276,6 +277,31 @@ void main() {
       await buffering(false);
       await tester.pump(interval * 2);
       expect(asked, hasLength(2));
+    });
+  });
+
+  group('volume', () {
+    tearDown(() => GStorage.setting.delete(SettingBoxKey.playerVolume));
+
+    List<Object?> volumes() => [
+      for (final call in calls)
+        if (call.method == 'setVolume') (call.arguments as Map)['volume'],
+    ];
+
+    test('follows the setting, as loud as mpv, up to 100%', () async {
+      await GStorage.setting.put(SettingBoxKey.playerVolume, 50.0);
+      controller.applyPlayerVolume();
+      await GStorage.setting.put(SettingBoxKey.playerVolume, 150.0);
+      controller.applyPlayerVolume();
+      expect(volumes(), [0.125, 1.0]);
+    });
+
+    test('is muted and comes back', () async {
+      await GStorage.setting.put(SettingBoxKey.playerVolume, 50.0);
+      controller.setMuted(true);
+      expect(controller.isMuted, isTrue);
+      controller.setMuted(false);
+      expect(volumes(), [0.0, 0.125]);
     });
   });
 

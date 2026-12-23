@@ -361,6 +361,45 @@ void main() {
       expect(plans, 0);
     });
 
+    test('the play button pauses and plays while waiting', () async {
+      final status = <PlayerStatus>[];
+      controller.addStatusLister(status.add);
+      final renewed = Completer<bool>();
+      late SourceStart start;
+      renew = (s) {
+        start = s;
+        return renewed.future;
+      };
+      await emit('playing', true);
+      await emit('playing', false);
+      await fail();
+      // The button shows what the video will do, not that the player stopped.
+      expect(status.last, PlayerStatus.playing);
+
+      await controller.onDoubleTapCenter();
+      expect((start.play, status.last), (false, PlayerStatus.paused));
+      expect(controller.playerStatus, PlayerStatus.paused);
+      await controller.onDoubleTapCenter();
+      expect((start.play, status.last), (true, PlayerStatus.playing));
+      await controller.onDoubleTapCenter();
+
+      renewed.complete(false);
+      await pumpEventQueue();
+      expect(controller.playerStatus, PlayerStatus.paused);
+    });
+
+    test('that stops the player only then: the button stays', () async {
+      final status = <PlayerStatus>[];
+      controller.addStatusLister(status.add);
+      final renewed = Completer<bool>();
+      renew = (_) => renewed.future;
+      await emit('playing', true);
+      await fail();
+      await emit('playing', false);
+      expect(status, isNot(contains(PlayerStatus.paused)));
+      renewed.complete(true);
+    });
+
     test('that cannot be replaced: still as the user wants', () async {
       final renewed = Completer<bool>();
       renew = (_) => renewed.future;

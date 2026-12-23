@@ -1384,9 +1384,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     dataStatus.value = .loaded;
   }
 
-  /// [play] or [pause] while [_isHeld]: nothing plays yet, so no engine tells.
-  void _onHeldStatus(PlayerStatus status) {
-    playerStatus = status;
+  /// [_pendingStart] says anew whether the video will play. The engine may have
+  /// stopped or have another video, so it does not tell.
+  void _onPendingStatus() {
+    final status = playerStatus = _stoppedStatus;
     status.isPlaying ? _stopWakeLockTimer() : _startWakeLockTimer();
     _updatePlaybackState();
     for (final element in _statusListeners.toList()) {
@@ -1406,7 +1407,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (renewing == null) return null;
     _setPendingStart(start);
     // Stopped by the failure, not by the user.
-    if (resume) playerStatus = .playing;
+    if (resume) _onPendingStatus();
     final status = dataStatus.value;
     dataStatus.value = .loading;
     return renewing
@@ -1904,9 +1905,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _updateIOSPip();
     }
 
+    final status = playerStatus;
     // A listener may remove itself while called.
     for (final element in _statusListeners.toList()) {
-      element(playing ? .playing : .paused);
+      element(status);
     }
 
     final seconds = currentPosition.inSeconds;
@@ -2173,9 +2175,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       await seekTo(Duration.zero);
     }
 
-    _pendingStart?.play = true;
+    final start = _pendingStart?..play = true;
     if (_isHeld) {
-      _onHeldStatus(.playing);
+      _onPendingStatus();
       return;
     }
 
@@ -2187,7 +2189,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     audioSessionHandler?.setActive(true);
 
-    playerStatus = .playing;
+    if (start != null && start == _pendingStart) {
+      _onPendingStatus();
+    } else {
+      playerStatus = .playing;
+    }
   }
 
   Future<void>? _pauseEngine() => usingSystemPlayer.value
@@ -2196,13 +2202,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
-    _pendingStart?.play = false;
-    if (_isHeld) {
-      _onHeldStatus(.paused);
-    } else {
+    final start = _pendingStart?..play = false;
+    if (!_isHeld) {
       await _pauseEngine();
       playerStatus = _stoppedStatus;
     }
+    if (start != null && start == _pendingStart) _onPendingStatus();
 
     // 主动暂停时让出音频焦点
     if (!isInterrupt) {
@@ -2361,8 +2366,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
-    if (_isHeld) {
-      await (_pendingStart!.play ? pause() : play(hideControls: false));
+    if (_pendingStart case final start?) {
+      // 播放器可能已经自己停了，按换好地址后播不播来切换
+      await (start.play ? pause() : play(hideControls: false));
     } else if (!isLive && isCompleted) {
       await seekTo(Duration.zero);
       await play(hideControls: false);

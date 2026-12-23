@@ -109,7 +109,8 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('cdn_dialogs_test');
     Hive.init(tempDir.path);
     GStorage.setting = await Hive.openBox('setting');
-    GStorage.localCache = await Hive.openBox('localCache');
+    // 选地区时会在 fakeAsync 里写入，写文件的话永远等不到完成，所以放在内存里
+    GStorage.localCache = await Hive.openBox('localCache', bytes: Uint8List(0));
     // 不测速，避免组件测试发网络请求
     await GStorage.setting.put(SettingBoxKey.cdnSpeedTest, false);
     // 在 fakeAsync 外面先加载节点表：在 testWidgets 里第一次加载时 rootBundle
@@ -410,6 +411,32 @@ void main() {
       tester.getRect(find.text('更新列表')).bottom,
       lessThanOrEqualTo(466),
     );
+  });
+
+  testWidgets('节点对话框：在地区菜单里换地区', (tester) async {
+    await _setView(tester, const Size(466, 678));
+    VideoUtils.customCDNUrl = _node;
+    await tester.pumpWidget(_app(const CdnNodeDialog()));
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(find.text(_node), findsOneWidget);
+
+    final nodes = CdnNodeStore.nodesOrNull!;
+    final region = CdnNodeStore.sortedRegions(
+      nodes,
+    ).firstWhere((e) => e != CdnNodeStore.regionOf(_node));
+    await tester.tap(find.byTooltip('选择地区'));
+    await tester.pumpAndSettle();
+    final item = find.text(CdnNodeStore.regionLabel(region));
+    await tester.ensureVisible(item);
+    await tester.pumpAndSettle();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(find.text(CdnNodeStore.regionLabel(region)), findsOneWidget);
+    expect(find.text(nodes[region]!.first), findsOneWidget);
+    expect(find.text(_node), findsNothing);
   });
 
   group('选用前检查节点', () {

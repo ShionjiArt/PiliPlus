@@ -1,4 +1,3 @@
-import 'package:PiliPlus/common/widgets/flutter/popup_menu.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/m3e_loading_indicator.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/pages/setting/widgets/cdn_select_dialog.dart';
@@ -299,7 +298,7 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                         onSelected: _selectRegion,
                         itemBuilder: (context) => [
                           for (final item in regions)
-                            CustomPopupMenuItem(
+                            PopupMenuItem(
                               value: item,
                               child: Text(CdnNodeStore.regionLabel(item)),
                             ),

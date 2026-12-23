@@ -692,4 +692,21 @@ void main() {
     );
     expect(json['is_completed'], isTrue);
   });
+
+  test('同时多次写记录，文件始终完整，也不留下临时文件', () async {
+    final entry = _create(downloadPath, 1);
+    final file = File('${entry.entryDirPath}/entry.json');
+    final service = _FakeService();
+    for (var round = 0; round < 50; round++) {
+      // 一长一短，重叠时短的后面会留下长的末尾
+      final writes = [
+        service.updateEntryJson(entry..totalBytes = 123456789),
+        service.updateEntryJson(entry..totalBytes = round),
+      ];
+      await Future.wait(writes);
+      final json = jsonDecode(file.readAsStringSync());
+      expect(json['total_bytes'], round);
+    }
+    expect(Directory(entry.entryDirPath).listSync(), hasLength(1));
+  });
 }

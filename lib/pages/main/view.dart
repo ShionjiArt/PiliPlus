@@ -24,6 +24,7 @@ import 'package:PiliPlus/utils/ios/native_tab_tools.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -224,13 +225,14 @@ class _MainAppState extends PopScopeState<MainApp>
 
   void _updateNavMode() {
     // iPhone Duo 的系统状态栏位于右侧竖条（安全区约 84pt），导航放入其中；
-    // 普通 iPhone 横屏时灵动岛一侧的安全区约 60pt，不会触发
+    // 普通 iPhone 横屏时灵动岛一侧的安全区约 60pt，不会触发。_padding 已除以
+    // 界面缩放，换算回原生 pt 再比较，否则缩小界面后普通 iPhone 也会被误认
     _mainController.useStatusBarNav =
         !_mainController.useNativeTabBar &&
         !_mainController.useSideBar &&
         IOSFoldableHelper.isIPhone &&
         _mainController.navigationBars.length > 1 &&
-        _padding.right >= 72;
+        _padding.right * Pref.uiScale >= IOSNativeTabBar.verticalBarMinInset;
     // 系统标签栏或竖状态栏接管导航时，useBottomNav 恒为真，页面按手机布局
     // 显示顶部搜索栏（见 MainController.useBottomNav）
     if (!_mainController.useSideBar) {

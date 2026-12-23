@@ -1,5 +1,6 @@
 import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
+import 'package:PiliPlus/common/widgets/view_insets_safe_area.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/models/common/pgc_review_type.dart';
 import 'package:PiliPlus/pages/pgc_review/child/controller.dart';
@@ -124,12 +125,21 @@ class _PgcReviewPageState extends State<PgcReviewPage>
                     IOSNativeTabBar.showSheet(
                       context: context,
                       isScrollControlled: true,
-                      builder: (context) {
-                        return PgcReviewPostPanel(
-                          name: widget.name,
-                          mediaId: widget.mediaId,
-                        );
-                      },
+                      // 键盘弹出后放不下时在键盘上方滚动，先露出底部的输入框和
+                      // 发布按钮，不去压缩输入框
+                      builder: (context) => ViewInsetsSafeArea(
+                        child: MediaQuery.removeViewInsets(
+                          context: context,
+                          removeBottom: true,
+                          child: SingleChildScrollView(
+                            reverse: true,
+                            child: PgcReviewPostPanel(
+                              name: widget.name,
+                              mediaId: widget.mediaId,
+                            ),
+                          ),
+                        ),
+                      ),
                     );
                   },
                 ),

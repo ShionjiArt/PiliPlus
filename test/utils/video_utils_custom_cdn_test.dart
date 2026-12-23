@@ -1,4 +1,7 @@
+import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
+import 'package:PiliPlus/models_new/live/live_room_play_info/codec.dart';
+import 'package:PiliPlus/models_new/live/live_room_play_info/url_info.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -348,6 +351,113 @@ void main() {
           reason: bad,
         );
       }
+    });
+  });
+
+  group('live CDN', () {
+    const live = 'https://d1--cn-gotcha204.bilivideo.com';
+    const path = '/live-bvc/123456/live_1_2_1500.flv';
+
+    test('cleans up what was pasted', () {
+      const cases = {
+        // As before: a bare host gets https, anything else is kept.
+        'd1--cn-gotcha204.bilivideo.com': live,
+        live: live,
+        'http://192.168.1.2:8080': 'http://192.168.1.2:8080',
+        'nas:8080': 'https://nas:8080',
+        'http://nas': 'http://nas',
+        'http://[::1]:8080/live': 'http://[::1]:8080/live',
+        'https://proxy.example.com/bili/': 'https://proxy.example.com/bili',
+        'https://proxy.example.com/?url=https://x.bilivideo.com':
+            'https://proxy.example.com/?url=https://x.bilivideo.com',
+        // Spaces, line breaks, slashes and dashes around or in a pasted host.
+        ' $live/ \n': live,
+        'https://d1--cn-gotcha204\r\n.bilivideo.com': live,
+        'd1\u2014cn-gotcha204.bilivideo.com': live,
+        // Whole stream links.
+        '$live$path?expires=1&sign=2': live,
+        '$live:443$path': live,
+        'http://d1--cn-gotcha204.bilivideo.com:8080$path?a=b':
+            'http://d1--cn-gotcha204.bilivideo.com:8080',
+        '$live/other/live.m3u8?expires=1': live,
+        'https://proxy.example.com/bili$path?expires=1':
+            'https://proxy.example.com/bili',
+      };
+      for (final MapEntry(key: input, value: url) in cases.entries) {
+        expect(VideoUtils.normalizeLiveCdnUrl(input), url, reason: input);
+        expect(VideoUtils.liveCdnUrlError(input), isNull, reason: input);
+        // Stored values are read through the same function.
+        expect(VideoUtils.normalizeLiveCdnUrl(url), url, reason: url);
+      }
+    });
+
+    test('rejects what cannot work', () {
+      for (final bad in [
+        null,
+        '',
+        ' ',
+        'https:',
+        'https://',
+        'bilivideo',
+        'a..bilivideo.com',
+        'a,bilivideo.com',
+        'd1 cn.bilivideo.com',
+        '节点.bilivideo.com',
+        'd1。bilivideo.com',
+        'ftp://d1.bilivideo.com',
+        'rtmp://d1.bilivideo.com/live-bvc/',
+        'https://live.bilibili.com/123456?a=b',
+        'https://b23.tv/abc',
+        'https://proxy.example.com/#a',
+      ]) {
+        expect(VideoUtils.normalizeLiveCdnUrl(bad), isNull, reason: '$bad');
+        expect(VideoUtils.liveCdnUrlError(bad), isNotNull, reason: '$bad');
+      }
+    });
+
+    test('typing a host shows no error until it is complete', () {
+      const host = 'd1--cn-gotcha204.bilivideo.com';
+      for (var i = 1; i <= host.length; i++) {
+        for (final prefix in ['', 'https://']) {
+          expect(
+            VideoUtils.liveCdnUrlError(
+              prefix + host.substring(0, i),
+              definiteOnly: true,
+            ),
+            isNull,
+          );
+        }
+      }
+      expect(VideoUtils.liveCdnUrlError('d1 ', definiteOnly: true), isNull);
+      expect(VideoUtils.liveCdnUrlError('d1 c', definiteOnly: true), isNotNull);
+    });
+
+    test('an invalid stored value is ignored', () {
+      addTearDown(() => VideoUtils.liveCdnUrl = null);
+      final item = CodecItem(
+        currentQn: LiveQuality.values.first,
+        acceptQn: [],
+        baseUrl: '$path?',
+        urlInfo: [UrlInfo(host: 'https://api.bilivideo.com', extra: 'sign=1')],
+      );
+      const original = 'https://api.bilivideo.com$path?sign=1';
+      for (final (stored, url) in [
+        (null, original),
+        ('https://d1 cn.bilivideo.com', original),
+        ('httpx y', original),
+        (live, '$live$path?sign=1'),
+        ('$live$path?expires=1', '$live$path?sign=1'),
+      ]) {
+        VideoUtils.liveCdnUrl = stored;
+        expect(VideoUtils.getLiveCdnUrl(item), url, reason: '$stored');
+      }
+
+      VideoUtils.liveCdnUrl = null;
+      expect(VideoUtils.liveCdnDesc(), '默认');
+      VideoUtils.liveCdnUrl = 'https://d1 cn.bilivideo.com';
+      expect(VideoUtils.liveCdnDesc(), contains('无效'));
+      VideoUtils.liveCdnUrl = live;
+      expect(VideoUtils.liveCdnDesc(), live);
     });
   });
 

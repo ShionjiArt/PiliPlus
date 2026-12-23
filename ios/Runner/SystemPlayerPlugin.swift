@@ -197,6 +197,12 @@ final class SystemPlayerSession: NSObject {
     self.emit = emit
     super.init()
     player.automaticallyWaitsToMinimizeStalling = true
+    // Locking the screen does not start PiP, so with automatic PiP armed the
+    // layer below keeps its player and the system would pause it. Dart pauses
+    // on its own when "continue playing in background" is off.
+    if #available(iOS 15.0, *) {
+      player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+    }
     // Receivers cannot load the custom-scheme playlists; AirPlay casting has
     // its own entry on the cast page (AirPlayPlugin).
     player.allowsExternalPlayback = false

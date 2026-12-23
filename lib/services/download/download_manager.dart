@@ -30,7 +30,7 @@ class DownloadManager {
   final void Function(int, int)? onReceiveProgress;
   final void Function([Object? error]) onDone;
 
-  /// 网络中断或数据不完整时，自动续传的次数
+  /// 网络中断或数据不完整时，连续多少次自动续传都没下到新数据就算失败
   final int maxRetries;
 
   /// 两次续传之间的等待时间
@@ -61,11 +61,15 @@ class DownloadManager {
     task = _start();
   }
 
-  bool get _isCancelled => _cancelToken.isCancelled;
+  bool get isCancelled => _cancelToken.isCancelled;
 
   Future<void> _start() async {
     final file = File(path);
     int attempt = 0;
+    int restarts = 0;
+    // 文件到过的最大长度。服务器忽略 Range 时每次都从头写，长度会变小，
+    // 和上一次比的话可能一直重试下去
+    int maxLength = await _lengthOf(file);
     while (true) {
       try {
         await _download(file);
@@ -75,14 +79,25 @@ class DownloadManager {
       } on _RestartDownload {
         // 本地数据作废，删掉后立即从头下载
         await file.tryDel();
-        if (_isCancelled) {
+        maxLength = 0;
+        if (isCancelled) {
           return _fail(_cancelError);
         }
-        if (attempt++ >= maxRetries) {
+        // 单独计数，不会因为后来下到了数据而清零
+        if (restarts++ >= maxRetries) {
           return _fail(const IncompleteDownloadException(0, -1));
         }
       } catch (e) {
-        if (_isCancelled || !_canRetry(e) || attempt++ >= maxRetries) {
+        if (isCancelled || !_canRetry(e)) {
+          return _fail(e);
+        }
+        // 看实际写进文件的长度，不看收到的字节数：存储空间满时收到了也写不进去
+        final length = await _lengthOf(file);
+        if (length > maxLength) {
+          maxLength = length;
+          attempt = 0;
+        }
+        if (attempt++ >= maxRetries) {
           return _fail(e);
         }
         // 保留已下载的部分，稍后续传
@@ -90,10 +105,18 @@ class DownloadManager {
           Future<void>.delayed(retryDelay),
           _cancelToken.whenCancel,
         ]);
-        if (_isCancelled) {
+        if (isCancelled) {
           return _fail(_cancelError);
         }
       }
+    }
+  }
+
+  static Future<int> _lengthOf(File file) async {
+    try {
+      return await file.length();
+    } on FileSystemException {
+      return 0;
     }
   }
 
@@ -218,7 +241,7 @@ class DownloadManager {
     // 属于 IOException，会走续传，次数用完后标为失败），不能当成下载完成
     await sink.close();
 
-    if (_isCancelled) {
+    if (isCancelled) {
       throw _cancelError;
     }
     if (total >= 0) {

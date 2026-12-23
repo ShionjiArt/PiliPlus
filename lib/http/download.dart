@@ -21,6 +21,7 @@ abstract final class DownloadHttp {
     SourceInfo? source,
     PageInfo? pageData,
     EpInfo? ep,
+    bool applyCustomCDN = true,
   }) async {
     final isLogin = Accounts.get(AccountType.video).isLogin;
     final res = await VideoHttp.videoUrl(
@@ -59,7 +60,10 @@ abstract final class DownloadHttp {
           response.supportFormats!,
           Pref.preferCodecs,
         );
-        final videoUrl = VideoUtils.getCdnUrl(videoDash.playUrls);
+        final videoUrl = VideoUtils.getCdnUrl(
+          videoDash.playUrls,
+          applyCustomCDN: applyCustomCDN,
+        );
 
         entry
           ..typeTag = targetQuality.toString()
@@ -93,6 +97,7 @@ abstract final class DownloadHttp {
           );
           final audioUrl = VideoUtils.getCdnUrl(
             audioDash.playUrls,
+            applyCustomCDN: applyCustomCDN,
             isAudio: true,
           );
           audioFileList = [
@@ -129,7 +134,10 @@ abstract final class DownloadHttp {
             md5: '',
             metaUrl: '',
             order: first.order ?? 0,
-            url: VideoUtils.getCdnUrl(first.playUrls),
+            url: VideoUtils.getCdnUrl(
+              first.playUrls,
+              applyCustomCDN: applyCustomCDN,
+            ),
           ),
         ];
         final FormatItem? formatItem = response.supportFormats

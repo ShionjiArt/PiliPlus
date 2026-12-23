@@ -9,6 +9,9 @@ late final String appSupportDirPath;
 
 late String downloadPath;
 
+/// 仅 iOS：缓存没能全部搬到 [downloadPath] 时，剩下的还在这个目录里
+String? legacyDownloadPath;
+
 String get defDownloadPath =>
     path.join(appSupportDirPath, PathUtils.downloadDir);
 
@@ -17,6 +20,7 @@ abstract final class PathUtils {
   static const _fileExt = '.m4s';
   static const audioNameType2 = 'audio$_fileExt';
   static const videoNameType2 = 'video$_fileExt';
+  static const entryName = 'entry.json';
   static const coverName = 'cover.jpg';
   static const danmakuName = 'danmaku.pb';
   static const downloadDir = 'download';

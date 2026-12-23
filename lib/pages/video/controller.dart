@@ -63,6 +63,7 @@ import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/ios/airplay_helper.dart';
 import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
+import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -753,6 +754,28 @@ class VideoDetailController extends GetxController
       player ??
       (pgcType == 1 || pgcType == 4 ? setting : SuperResolutionType.disable);
 
+  /// Whether a video plays on the system player as far as the settings go
+  /// ([all]:「所有视频」, [hdr]: HDR only). While in PiP the next video stays
+  /// on the player that plays: each has a PiP window of its own, and in the
+  /// background a new one can neither open nor show a picture. After that the
+  /// settings count again.
+  @visibleForTesting
+  static bool wantsSystemPlayer({
+    required bool isHdr,
+    required bool all,
+    required bool hdr,
+    required bool inPip,
+    required bool usingSystemPlayer,
+  }) => inPip ? usingSystemPlayer : all || (isHdr && hdr);
+
+  bool _wantsSystemPlayer(bool isHdr) => wantsSystemPlayer(
+    isHdr: isHdr,
+    all: Pref.systemPlayerAll,
+    hdr: Pref.systemPlayerHdr,
+    inPip: IOSPipHelper.isActive,
+    usingSystemPlayer: plPlayerController.usingSystemPlayer.value,
+  );
+
   /// [maxSpeed]: the fastest the system player plays this video.
   bool _sdrNeedsMpv(double maxSpeed) => sdrNeedsMpv(
     speed: plPlayerController.chosenPlaybackSpeed,
@@ -780,9 +803,7 @@ class VideoDetailController extends GetxController
         _hdrQualities.contains(firstVideo.quality.code) ||
         codecs.startsWith('dvh1') ||
         codecs.startsWith('dvhe');
-    if (!(Pref.systemPlayerAll || (isHdr && Pref.systemPlayerHdr))) {
-      return null;
-    }
+    if (!_wantsSystemPlayer(isHdr)) return null;
     void skip(String reason) {
       if (kDebugMode) debugPrint('system player skipped: $reason ($codecs)');
     }
@@ -835,9 +856,7 @@ class VideoDetailController extends GetxController
   /// player, under the same settings as online videos.
   Future<SystemPlayerSource?> _localSystemPlayerSource() async {
     final isHdr = _hdrQualities.contains(entry.preferedVideoQuality);
-    if (!(Pref.systemPlayerAll || (isHdr && Pref.systemPlayerHdr))) {
-      return null;
-    }
+    if (!_wantsSystemPlayer(isHdr)) return null;
     // The system player plays downloads faster than 2x.
     if (!isHdr &&
         _sdrNeedsMpv(PlPlayerController.systemPlayerFastForwardMaxSpeed)) {

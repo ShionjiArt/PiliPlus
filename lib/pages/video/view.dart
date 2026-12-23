@@ -55,6 +55,7 @@ import 'package:PiliPlus/pages/video/widgets/video_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/video_layout_builder.dart';
 import 'package:PiliPlus/pages/video/widgets/video_layout_constraints.dart';
 import 'package:PiliPlus/pages/video/widgets/video_layout_v.dart';
+import 'package:PiliPlus/pages/video/widgets/video_tab_selection.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
@@ -76,8 +77,10 @@ import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/reply_scheme_helper.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -1405,6 +1408,12 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     return false;
   }
 
+  late final _tabSelection = VideoTabSelection(
+    preferComment:
+        Pref.defaultShowComment ||
+        videoDetailController.args.containsKey(rootRpIdKey),
+  );
+
   Widget buildTabBar({
     bool needIndicator = true,
     String? introText,
@@ -1417,14 +1426,19 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       if (videoDetailController.showReply) '评论',
       if (_shouldShowSeasonPanel) '播放列表',
     ];
-    if (videoDetailController.tabCtr.length != tabs.length) {
-      videoDetailController.tabCtr.dispose();
+    final tabCtr = videoDetailController.tabCtr;
+    final tabIndex = _tabSelection.update(
+      tabs,
+      index: tabCtr.index,
+      isFullScreen: isFullScreen,
+    );
+    if (tabIndex != null &&
+        (tabCtr.length != tabs.length || tabCtr.index != tabIndex)) {
+      tabCtr.dispose();
       videoDetailController.tabCtr = TabController(
         vsync: videoDetailController,
         length: tabs.length,
-        initialIndex: tabs.isEmpty
-            ? 0
-            : videoDetailController.tabCtr.index.clamp(0, tabs.length - 1),
+        initialIndex: tabIndex,
       );
     }
 

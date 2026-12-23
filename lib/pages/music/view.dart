@@ -62,6 +62,10 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
   /// 顶栏是否浮在内容上面，见 [build]
   bool _floatingAppBar = false;
 
+  /// 竖屏唯一的列表和横屏的左栏。两种布局外层不同，用同一个 key 整个搬过去，
+  /// 开合、旋转时滚动位置和歌曲卡片的状态都不丢
+  final _bodyKey = GlobalKey();
+
   @override
   Widget build(BuildContext context) {
     // iPhone Duo：返回键在竖状态栏里，竖屏时顶栏只在往上滑过歌曲卡片后才显示
@@ -117,19 +121,22 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
   Widget _buildBody() => Obx(() {
     switch (controller.infoState.value) {
       case Success(:final response):
+        // 横竖屏共用。它不会更新 onVisibilityChanged，所以两边要传一样的
+        final card = SliverToBoxWithOffsetAdapter(
+          offset: 45,
+          onVisibilityChanged: controller.showTitle.call,
+          child: _buildCard(response),
+        );
         final Widget child;
         if (isPortrait) {
           child = refreshIndicator(
             onRefresh: controller.onRefresh,
             child: DynLayout(
               left: CustomScrollView(
+                key: _bodyKey,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
-                  SliverToBoxWithOffsetAdapter(
-                    offset: 45,
-                    onVisibilityChanged: controller.showTitle.call,
-                    child: _buildCard(response),
-                  ),
+                  card,
                   SliverToBoxAdapter(child: _buildChart(response)),
                   // 一直保留，不浮动时高度为 0，免得开合时列表的结构变化
                   SliverPinnedGap(
@@ -144,9 +151,10 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
         } else {
           child = DynLayout(
             left: CustomScrollView(
+              key: _bodyKey,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                SliverToBoxAdapter(child: _buildCard(response)),
+                card,
                 SliverToBoxAdapter(child: _buildChart(response)),
                 const ViewSliverSafeArea.bottom(),
               ],
@@ -155,6 +163,7 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
               body: refreshIndicator(
                 onRefresh: controller.onRefresh,
                 child: CustomScrollView(
+                  key: const PageStorageKey('musicReply'),
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     buildReplyHeader(),

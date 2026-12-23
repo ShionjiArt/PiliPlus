@@ -1,4 +1,6 @@
 import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
+import 'package:PiliPlus/utils/update.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -54,8 +56,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  // 按钮里也有 Material，对话框自己的在最前面
   Rect dialogRect(WidgetTester tester) => tester.getRect(
-    find.descendant(of: find.byType(Dialog), matching: find.byType(Material)),
+    find
+        .descendant(of: find.byType(Dialog), matching: find.byType(Material))
+        .first,
   );
 
   testWidgets('centers on the screen when the vertical bar is hidden', (
@@ -195,6 +200,84 @@ void main() {
 
     expect(tester.getRect(find.byType(BottomSheet)).left, 84);
     expect(textInset(tester), 16);
+  });
+
+  /// 画在 SmartDialog 自己的全屏浮层里的内容，不经过 [DialogRoute]
+  Future<void> openInSmartDialog(
+    WidgetTester tester,
+    WidgetBuilder builder, {
+    FakeViewPadding padding = const FakeViewPadding(right: 84, bottom: 34),
+    Size size = screen,
+  }) async {
+    tester.view
+      ..physicalSize = size
+      ..devicePixelRatio = 1
+      ..padding = padding
+      ..viewPadding = padding;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [FlutterSmartDialog.observer],
+        builder: FlutterSmartDialog.init(),
+        home: const Scaffold(),
+      ),
+    );
+    SmartDialog.show(builder: builder);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openUpdateDialog(
+    WidgetTester tester, {
+    FakeViewPadding padding = const FakeViewPadding(right: 84, bottom: 34),
+    Size size = screen,
+  }) => openInSmartDialog(
+    tester,
+    padding: padding,
+    size: size,
+    (context) => Update.buildDialog(
+      context,
+      {
+        'tag_name': 'duo-2.2.1-6',
+        'body': '- 更新说明里比较长的一行，合上竖屏时要换行，不能伸进竖状态栏\n' * 20,
+      },
+      isAuto: true,
+    ),
+  );
+
+  testWidgets('the update dialog keeps clear of the vertical bar', (
+    tester,
+  ) async {
+    await openUpdateDialog(tester);
+
+    final rect = dialogRect(tester);
+    expect(rect.left, 40);
+    expect(rect.right, lessThanOrEqualTo(screen.width - 84 - 40));
+    // 最右边的按钮也在对话框里
+    expect(
+      tester.getRect(find.widgetWithText(TextButton, '取消')).right,
+      lessThan(rect.right),
+    );
+  });
+
+  testWidgets('the update dialog is centered when the vertical bar is hidden', (
+    tester,
+  ) async {
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    await openUpdateDialog(tester);
+
+    expect(dialogRect(tester).center.dx, screen.width / 2);
+  });
+
+  testWidgets('the update dialog fits in folded landscape', (tester) async {
+    await openUpdateDialog(
+      tester,
+      size: const Size(678, 466),
+      padding: landscapeBar,
+    );
+
+    final rect = dialogRect(tester);
+    expect(rect.left, greaterThanOrEqualTo(84 + 40));
+    expect(rect.bottom, lessThanOrEqualTo(466 - 21 - 24));
   });
 }
 

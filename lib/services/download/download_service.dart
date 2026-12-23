@@ -50,6 +50,9 @@ class DownloadService extends GetxService {
   static const _maxFailuresInRow = 2;
   int _failuresInRow = 0;
 
+  /// 每开始准备一个条目时加一，用来认出排队期间有没有开始过别的条目
+  int _prepareCount = 0;
+
   /// 从自定义节点下载失败过的条目（cid → 那个节点），只在内存里。还在用同一个
   /// 节点时，重新获取播放地址就不再用它，换回内置 CDN 选项的地址
   final _failedNodes = <int, String>{};
@@ -344,17 +347,25 @@ class DownloadService extends GetxService {
   }
 
   Future<void> queueDownload(BiliDownloadEntryInfo entry) {
-    _failuresInRow = 0;
-    return _queueDownload(entry);
+    return _downloadLock.synchronized(() {
+      _failuresInRow = 0;
+      return _prepareDownload(entry);
+    });
   }
 
-  Future<void> _queueDownload(BiliDownloadEntryInfo entry) {
-    return _downloadLock.synchronized(() => _prepareDownload(entry));
+  /// 失败后自动开始 [entry]。失败的条目还在准备时，用户可能已经点了别的条目，
+  /// 那一条排在前面，轮到这里时它已经开始了，不能再把它挤成暂停
+  Future<void> _queueAfterFailure(BiliDownloadEntryInfo entry) {
+    final count = _prepareCount;
+    return _downloadLock.synchronized(() async {
+      if (count == _prepareCount) await _prepareDownload(entry);
+    });
   }
 
   Future<void> _prepareDownload(BiliDownloadEntryInfo entry) async {
     // 排队期间被删除了
     if (!waitDownloadQueue.contains(entry)) return;
+    _prepareCount++;
     await _downloadManager?.cancel(isDelete: false);
     await _audioDownloadManager?.cancel(isDelete: false);
     _downloadManager = null;
@@ -800,14 +811,14 @@ class DownloadService extends GetxService {
     _updateCurStatus(status);
     if (_retryWithoutNode) {
       if (curDownload.value case final entry?) {
-        _queueDownload(entry);
+        _queueAfterFailure(entry);
         return;
       }
     }
     if (++_failuresInRow >= _maxFailuresInRow) return;
     if (_firstWaiting case final entry?) {
       // 可能正在 _downloadLock 里，不能 await，否则会死锁
-      _queueDownload(entry);
+      _queueAfterFailure(entry);
     }
   }
 

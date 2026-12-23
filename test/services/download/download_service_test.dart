@@ -285,19 +285,6 @@ void main() {
     });
   });
 
-  test('暂停时缓存目录已被删掉也不会抛出异常', () async {
-    final entry = _create(downloadPath, 1);
-    final service = DownloadService()
-      ..waitDownloadQueue.add(entry)
-      ..curDownload.value = entry;
-    Directory(entry.pageDirPath).deleteSync(recursive: true);
-    await service.cancelDownload(isDelete: false, downloadNext: false);
-    expect(entry.status, DownloadStatus.pause);
-  });
-
-  group('失败后接着下载下一个', () {
-    late _FakeService service;
-
   group('删除一个分P', () {
     late DownloadService service;
     late List<BiliDownloadEntryInfo> entries;
@@ -338,6 +325,19 @@ void main() {
       expect(exists(entries.first.pageDirPath), isFalse);
     });
   });
+
+  test('暂停时缓存目录已被删掉也不会抛出异常', () async {
+    final entry = _create(downloadPath, 1);
+    final service = DownloadService()
+      ..waitDownloadQueue.add(entry)
+      ..curDownload.value = entry;
+    Directory(entry.pageDirPath).deleteSync(recursive: true);
+    await service.cancelDownload(isDelete: false, downloadNext: false);
+    expect(entry.status, DownloadStatus.pause);
+  });
+
+  group('失败后接着下载下一个', () {
+    late _FakeService service;
 
     setUp(() => service = _FakeService());
 
@@ -381,6 +381,69 @@ void main() {
       service.queueDownload(service.entry(3));
       await service.settle();
       expect(service.fetched, [1, 2, 3, 4]);
+    });
+
+    test('准备期间手动点了别的条目，失败后不去打断它', () async {
+      final hold = service.holdUrl[1] = Completer();
+      final holdFile = service.holdFile[3] = Completer();
+      service
+        ..addWaiting([1, 2, 3])
+        ..failUrl.add(1)
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      service.queueDownload(service.entry(3));
+      hold.complete();
+      await service.settle();
+
+      expect(service.fetched, [1, 3]);
+      expect(service.queue, {
+        1: DownloadStatus.failPlayUrl,
+        2: DownloadStatus.wait,
+        // 正等着收到数据
+        3: DownloadStatus.getPlayUrl,
+      });
+
+      // 手动点的下完后再轮到等待中的
+      holdFile.complete();
+      service.failUrl.clear();
+      await service.settle();
+      expect(service.fetched, [1, 3, 2, 1]);
+      expect(service.completed, unorderedEquals([1, 2, 3]));
+    });
+
+    test('手动点的也失败时，重新计数，接着开始等待中的', () async {
+      final hold = service.holdUrl[1] = Completer();
+      service
+        ..addWaiting([1, 2, 3])
+        ..failUrl.addAll([1, 3])
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      service.queueDownload(service.entry(3));
+      hold.complete();
+      await service.settle();
+
+      expect(service.fetched.take(3), [1, 3, 2]);
+      expect(service.completed, [2]);
+    });
+
+    test('准备期间手动点的条目被删掉了，仍然接着开始下一个', () async {
+      final hold = service.holdUrl[1] = Completer();
+      service
+        ..addWaiting([1, 2, 3])
+        ..failUrl.add(1)
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      final entry = service.entry(3);
+      service.queueDownload(entry);
+      await service.deleteDownload(
+        entry: entry,
+        removeQueue: true,
+        downloadNext: false,
+      );
+      hold.complete();
+      await service.settle();
+      expect(service.fetched.take(2), [1, 2]);
+      expect(service.completed, [2]);
     });
 
     test('暂停不算失败，不会开始下一个', () async {

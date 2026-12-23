@@ -187,11 +187,12 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
   /// 等到不再有新的动作
   Future<void> settle() async {
     Object state() => '$fetched $requests $queue $completed';
-    Object last;
-    do {
-      last = state();
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    } while (state() != last);
+    // CI 的磁盘慢，读写文件时状态可能好一会儿不变，连续几次没变才算停下
+    for (var quiet = 0; quiet < 4;) {
+      final last = state();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+      quiet = state() == last ? quiet + 1 : 0;
+    }
   }
 }
 

@@ -888,7 +888,7 @@ class DownloadService extends GetxService {
   ) => _entryJsonLock.synchronized(() async {
     final entryPath = path.join(entryDirPath, PathUtils.entryName);
     final tmpFile = File('$entryPath.tmp');
-    await tmpFile.writeAsString(jsonEncode(entry.toJson()), flush: true);
+    await tmpFile.writeAsString(jsonEncode(entry.toJson()));
     await tmpFile.rename(entryPath);
   });
 

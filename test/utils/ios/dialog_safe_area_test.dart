@@ -1,3 +1,4 @@
+import 'package:PiliPlus/common/widgets/custom_toast.dart';
 import 'package:PiliPlus/common/widgets/image/image_save.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
@@ -10,7 +11,11 @@ import 'package:material_ui/material_ui.dart';
 void main() {
   const screen = Size(466, 800);
 
-  setUp(() => DialogRoute.safeAreaBuilder = IOSNativeTabBar.dialogSafeArea);
+  setUp(() {
+    DialogRoute.safeAreaBuilder = IOSNativeTabBar.dialogSafeArea;
+    // 不从设置里读
+    CustomToast.toastOpacity = 1;
+  });
 
   tearDown(() {
     DialogRoute.safeAreaBuilder = null;
@@ -332,6 +337,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(cover, findsNothing);
   });
+
+  /// 底部提示和「登录失败」提示框，画在 SmartDialog 的全屏浮层里
+  for (final (name, build) in [
+    ('toast', CustomToast.new),
+    ('login warning', NotifyWarning.new),
+  ]) {
+    /// 提示的背景
+    Rect background(WidgetTester tester) => tester.getRect(
+      find
+          .ancestor(of: find.byType(Text), matching: find.byType(Container))
+          .first,
+    );
+
+    testWidgets('a long $name wraps clear of the vertical bar, centered', (
+      tester,
+    ) async {
+      await openInSmartDialog(
+        tester,
+        (_) => build('登录失败，请检查cookie是否正确，账号未登录' * 2),
+      );
+      final rect = background(tester);
+      expect(rect.right, lessThanOrEqualTo(screen.width - 84 - 16));
+      expect(rect.center.dx, screen.width / 2);
+
+      // 位置不随竖状态栏隐藏变化
+      IOSNativeTabBar.verticalBarHidden.value = true;
+      await tester.pumpAndSettle();
+      expect(background(tester), rect);
+    });
+
+    testWidgets('a short $name keeps its size', (tester) async {
+      await openInSmartDialog(tester, (_) => build('已复制'));
+      final onDuo = background(tester);
+      expect(onDuo.center.dx, screen.width / 2);
+
+      // 没有左右安全区的设备
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: Center(child: build('已复制'))),
+        ),
+      );
+      final plain = background(tester);
+      expect(onDuo.size, plain.size);
+    });
+  }
 }
 
 class _Stateful extends StatefulWidget {

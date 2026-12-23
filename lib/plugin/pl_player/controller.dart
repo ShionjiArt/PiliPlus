@@ -1785,7 +1785,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void _onBuffering(bool buffering) {
     isBuffering.value = buffering;
     if (!playerStatus.isCompleted) {
-      _stopWakeLockTimer();
+      // Paused while buffering: "not buffering" comes right after the pause,
+      // and must not keep the timer from letting the screen turn off.
+      if (playerStatus.isPlaying) _stopWakeLockTimer();
       _updatePlaybackState();
     }
   }

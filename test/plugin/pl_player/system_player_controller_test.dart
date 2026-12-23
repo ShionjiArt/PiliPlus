@@ -48,6 +48,12 @@ void main() {
   final messenger = binding.defaultBinaryMessenger;
   const channel = MethodChannel('piliplus/system_player');
   const events = EventChannel('piliplus/system_player/events');
+  late MockStreamHandlerEventSink sink;
+
+  Future<void> emit(String type, bool value) {
+    sink.success({'id': player.id, 'type': type, 'value': value});
+    return pumpEventQueue();
+  }
 
   setUpAll(() async {
     dir = await Directory.systemTemp.createTemp('system_player_controller');
@@ -67,7 +73,7 @@ void main() {
       })
       ..setMockStreamHandler(
         events,
-        MockStreamHandler.inline(onListen: (_, _) {}),
+        MockStreamHandler.inline(onListen: (_, s) => sink = s),
       );
   });
 
@@ -146,6 +152,32 @@ void main() {
       calls.clear();
       expect(controller.refreshPlayer(), isNull);
       expect(calls, isEmpty);
+    });
+  });
+
+  group('screen on', () {
+    const delay = Duration(milliseconds: 550);
+
+    test('ends after pausing while buffering', () async {
+      await emit('playing', true);
+      await emit('buffering', true);
+      expect(await WakelockPlus.enabled, isTrue);
+
+      // The order in which the native side reports it.
+      await emit('playing', false);
+      await emit('buffering', false);
+      await Future<void>.delayed(delay);
+      expect(await WakelockPlus.enabled, isFalse);
+    });
+
+    test('stays through a pause as short as a seek', () async {
+      await emit('playing', true);
+      await emit('playing', false);
+      await emit('playing', true);
+      await emit('buffering', true);
+      await emit('buffering', false);
+      await Future<void>.delayed(delay);
+      expect(await WakelockPlus.enabled, isTrue);
     });
   });
 }

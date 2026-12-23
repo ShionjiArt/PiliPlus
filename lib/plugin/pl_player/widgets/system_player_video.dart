@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -69,6 +70,7 @@ class _SystemPlayerVideoState extends State<SystemPlayerVideo> {
 
   @override
   Widget build(BuildContext context) {
+    final player = widget.player;
     final height = _height.toDouble();
     final width = widget.aspectRatio == null
         ? _width.toDouble()
@@ -84,10 +86,12 @@ class _SystemPlayerVideoState extends State<SystemPlayerVideo> {
         child: IgnorePointer(
           child: UiKitView(
             // A new native view per player, so it attaches to the right AVPlayer.
-            key: ValueKey(widget.player.id),
+            key: ValueKey(player.id),
             viewType: SystemPlayer.viewType,
-            creationParams: {'id': widget.player.id},
+            creationParams: {'id': player.id},
             creationParamsCodec: const StandardMessageCodec(),
+            onPlatformViewCreated: (_) =>
+                PlPlayerController.instance?.onSystemViewCreated(player),
           ),
         ),
       ),

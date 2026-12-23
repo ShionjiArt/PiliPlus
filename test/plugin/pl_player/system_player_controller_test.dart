@@ -5,9 +5,12 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/mpv_plan.dart';
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
+import 'package:PiliPlus/plugin/pl_player/widgets/system_player_video.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 // ignore: depend_on_referenced_packages
@@ -178,6 +181,81 @@ void main() {
       await emit('buffering', false);
       await Future<void>.delayed(delay);
       expect(await WakelockPlus.enabled, isTrue);
+    });
+  });
+
+  group('automatic PiP', () {
+    const pip = MethodChannel('com.example.piliplus/pip');
+    final pipCalls = <MethodCall>[];
+
+    /// The native view of [player] exists.
+    var viewExists = false;
+
+    setUp(() {
+      viewExists = false;
+      pipCalls.clear();
+      controller.debugIsAutoEnterPip = true;
+      Get.routing
+        ..current = '/videoV'
+        ..route = GetPageRoute(page: () => const SizedBox());
+      messenger
+        ..setMockMethodCallHandler(pip, (call) async {
+          pipCalls.add(call);
+          if (call.method == 'enterPlayer' && !viewExists) {
+            throw PlatformException(code: 'ARGS');
+          }
+          return null;
+        })
+        ..setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+          if (call.method == 'create') viewExists = true;
+          return null;
+        });
+    });
+
+    tearDown(() {
+      messenger
+        ..setMockMethodCallHandler(pip, null)
+        ..setMockMethodCallHandler(SystemChannels.platform_views, null);
+      Get.routing.route = null;
+      // Turning it off is for Android here, as the tests run on macOS.
+      controller.debugIsAutoEnterPip = false;
+    });
+
+    Widget video() => Directionality(
+      textDirection: .ltr,
+      child: Center(child: SystemPlayerVideo(player: player)),
+    );
+
+    testWidgets('is armed again once the view exists', (tester) async {
+      await tester.runAsync(() => emit('playing', true));
+      expect(pipCalls, hasLength(1), reason: 'too early, and refused');
+
+      await tester.pumpWidget(video());
+      await tester.pump();
+      expect(viewExists, isTrue);
+      expect(pipCalls, hasLength(2));
+      expect(pipCalls.last.method, 'enterPlayer');
+      expect(pipCalls.last.arguments, {
+        'playerId': player.id,
+        'autoEnter': true,
+      });
+    });
+
+    testWidgets('is not armed while paused', (tester) async {
+      await tester.pumpWidget(video());
+      await tester.pump();
+      expect(viewExists, isTrue);
+      expect(pipCalls, isEmpty);
+    });
+
+    testWidgets('is not armed under another page', (tester) async {
+      await tester.runAsync(() => emit('playing', true));
+      Get.routing.current = '/member';
+      pipCalls.clear();
+      await tester.pumpWidget(video());
+      await tester.pump();
+      expect(viewExists, isTrue);
+      expect(pipCalls, isEmpty);
     });
   });
 }

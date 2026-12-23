@@ -441,6 +441,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   late bool _isAutoEnterPip = false;
   bool get isAutoEnterPip => _isAutoEnterPip;
+  @visibleForTesting
+  set debugIsAutoEnterPip(bool value) => _isAutoEnterPip = value;
 
   static bool get _isCurrVideoPage {
     final routing = Get.routing;
@@ -479,6 +481,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         isLive: isLive,
         isPlaying: playerStatus.isPlaying,
       );
+    }
+  }
+
+  /// The native view of the system player exists now. Its PiP needs that view,
+  /// which comes a frame or two after playback started, so arming auto-enter in
+  /// [_onPlayingChanged] failed.
+  void onSystemViewCreated(SystemPlayer player) {
+    if (_isAutoEnterPip &&
+        usingSystemPlayer.value &&
+        player == _systemPlayer &&
+        playerStatus.isPlaying &&
+        _isCurrVideoPage) {
+      enterPip(autoEnter: true);
     }
   }
 

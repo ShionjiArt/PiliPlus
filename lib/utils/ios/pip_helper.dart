@@ -71,24 +71,38 @@ abstract final class IOSPipHelper {
     required bool autoEnter,
     required Map<String, Object> state,
   }) {
-    if (autoEnter) _autoEnter = true;
-    _channel.invokeMethod('enter', {
+    _enter('enter', {
       'textureId': textureId,
       'width': ?width,
       'height': ?height,
       'autoEnter': autoEnter,
       ...state,
-    });
+    }, autoEnter);
   }
 
   /// Enters PiP with the iOS system player's own layer (see
   /// `PlayerLayerPipSession` in PipPlugin.swift); AVKit controls the player.
   static void enterPlayer(int playerId, {required bool autoEnter}) {
-    if (autoEnter) _autoEnter = true;
-    _channel.invokeMethod('enterPlayer', {
+    _enter('enterPlayer', {
       'playerId': playerId,
       'autoEnter': autoEnter,
-    });
+    }, autoEnter);
+  }
+
+  static Future<void> _enter(
+    String method,
+    Map<String, Object> arguments,
+    bool autoEnter,
+  ) async {
+    if (autoEnter) _autoEnter = true;
+    try {
+      await _channel.invokeMethod(method, arguments);
+    } catch (e) {
+      // The system player starts playing before its view exists; auto-enter is
+      // armed again once it does, see PlPlayerController.onSystemViewCreated.
+      if (kDebugMode) debugPrint('IOSPipHelper $method: $e');
+      if (!autoEnter) SmartDialog.showToast('画中画启动失败');
+    }
   }
 
   static void update(Map<String, Object> state) {

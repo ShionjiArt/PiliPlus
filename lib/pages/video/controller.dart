@@ -58,6 +58,7 @@ import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
+import 'package:PiliPlus/utils/elapsed_time.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/ios/airplay_helper.dart';
@@ -1039,7 +1040,14 @@ class VideoDetailController extends GetxController
       ..isBuffering.value = false
       ..buffered.value = 0;
 
-    firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
+    _pickStreams(currentVideoQa);
+
+    playerInit();
+  }
+
+  /// 按 [videoQa]、currentDecodeFormats 和 currentAudioQa 从 [data] 里选出播放地址
+  void _pickStreams(VideoQuality videoQa) {
+    firstVideo = findVideoByQa(videoQa.code, setCodecs: true);
     videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
 
     /// 根据currentAudioQa 重新设置audioUrl
@@ -1050,8 +1058,6 @@ class VideoDetailController extends GetxController
       );
       audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
-
-    playerInit();
   }
 
   Future<void>? initPlayerIfNeeded(bool autoFullScreenFlag) {
@@ -1082,8 +1088,17 @@ class VideoDetailController extends GetxController
     bool autoFullScreenFlag = false,
   }) async {
     if (!_ownsPlayer || (!isFileSource && videoUrl == null)) return;
-    _restoreProfile5Chosen();
+    // Read before waiting: the player may still have another page's video,
+    // whose position this page then gets.
     Duration? seek = defaultST ?? playedTime;
+    if (_renewing != null && !isQuerying || _shouldRenewUrls(failed: false)) {
+      final request = _urlRequest;
+      // Without new URLs, the player reports the old ones as failed.
+      await _renewUrls();
+      // A newer request sets up the player itself.
+      if (request != _urlRequest || !_ownsPlayer) return;
+    }
+    _restoreProfile5Chosen();
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
     final systemSource = await _systemPlayerSource();
@@ -1131,6 +1146,7 @@ class VideoDetailController extends GetxController
       mpvPlan: SystemPlayer.isSupported
           ? (systemInfo) => _mpvPlan(source, video, dashVideos, systemInfo)
           : null,
+      onSourceExpired: isFileSource ? null : onSourceExpired,
     );
 
     if (isClosed) return;
@@ -1189,13 +1205,160 @@ class VideoDetailController extends GetxController
     );
   }
 
-  Future<void> _supplementVideoQualities() async {
+  Future<void> _supplementVideoQualities(PlayUrlModel data) async {
     final quality = data.missingVideoQualityBelowHighest;
     if (quality == -1) return;
     final result = await _getVideoUrl(quality);
     if (result case Success(:final response)) {
       data.dash!.video!.merge(response.dash?.video);
     }
+  }
+
+  /// 播放地址带签名，拿到约 7200 秒后过期，再请求一律 403。提前 5 分钟算过期
+  static const _urlLifetime = Duration(seconds: 7200 - 300);
+
+  /// 最多隔这么久换一次地址，换不到时也不会一直请求
+  static const _renewInterval = Duration(minutes: 1);
+
+  /// 现在的播放地址拿到多久了。用户自己填的不知道，为 null
+  ElapsedTime? _urlAge;
+  @visibleForTesting
+  set debugUrlAge(ElapsedTime? value) => _urlAge = value;
+
+  /// 上次换地址过了多久
+  ElapsedTime? _renewedAge;
+
+  /// 每次重新请求播放信息或换集时加一，之前发出的换地址请求就作废
+  int _urlRequest = 0;
+
+  void _dropUrlRenewal() {
+    _urlRequest++;
+    _renewing = null;
+  }
+
+  static final _urlDeadline = RegExp(r'deadline(?:=|%3D)(\d+)');
+
+  /// 播放地址是不是过期了，[age] 是拿到多久了。地址里的 deadline 只在播放失败
+  /// （[failed]）时用来确认：设备的时间可能不准，不能只凭它去换。
+  @visibleForTesting
+  static bool isUrlExpired(
+    Iterable<String?> urls, {
+    required Duration? age,
+    required bool failed,
+  }) {
+    if (age != null && age >= _urlLifetime) return true;
+    if (!failed) return false;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    return urls.nonNulls.any((url) {
+      final deadline = _urlDeadline.firstMatch(url)?.group(1);
+      return deadline != null && (int.tryParse(deadline) ?? now) < now;
+    });
+  }
+
+  bool _shouldRenewUrls({required bool failed}) {
+    if (isFileSource || isQuerying || videoUrl == null) return false;
+    if (_renewedAge case final age? when age.elapsed < _renewInterval) {
+      return false;
+    }
+    return isUrlExpired(
+      [videoUrl, audioUrl],
+      age: _urlAge?.elapsed,
+      failed: failed,
+    );
+  }
+
+  Future<bool>? _renewing;
+
+  /// 重新请求播放地址，画质、解码格式和音质不变。没换成时返回 false，什么都不改
+  Future<bool> _renewUrls() {
+    if (_renewing case final renewing?) return renewing;
+    final request = _urlRequest;
+    return _renewing = _requestNewUrls().whenComplete(() {
+      if (request == _urlRequest) _renewing = null;
+    });
+  }
+
+  Future<bool> _requestNewUrls() async {
+    final age = _renewedAge = ElapsedTime();
+    final request = _urlRequest;
+    bool isStale() => isClosed || request != _urlRequest;
+    try {
+      final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+      if (isStale()) return false;
+      if (result case Success(:final response)) {
+        if (response.dash != null) {
+          await _supplementVideoQualities(response);
+          if (isStale()) return false;
+        }
+        if (!_useNewUrls(response)) return false;
+        _urlAge = age;
+        return true;
+      }
+      result.toast();
+    } catch (e) {
+      if (kDebugMode) debugPrint('renew play urls: $e');
+    }
+    return false;
+  }
+
+  bool _useNewUrls(PlayUrlModel response) {
+    final dash = response.dash;
+    if (dash == null) {
+      final durl = response.durl;
+      if (durl == null || durl.isEmpty) return false;
+      _restoreProfile5Chosen();
+      data = response;
+      _useDurl(durl);
+      return true;
+    }
+    final videos = dash.video;
+    if (videos == null || videos.isEmpty) return false;
+    _restoreProfile5Chosen();
+    data = response;
+    var videoQa = currentVideoQa.value;
+    if (videoQa == null || !videos.any((e) => e.id == videoQa!.code)) {
+      // 现在的画质没有了（例如登录过期），换成最接近的
+      final (quality, _, decode, _) = VideoUtils.findTargetVideo(
+        videos,
+        videoQa?.code ?? plPlayerController.cacheVideoQa!,
+        response.acceptQuality,
+        response.supportFormats!,
+        preferCodecs,
+      );
+      currentDecodeFormats = decode;
+      videoQa = currentVideoQa.value = VideoQuality.fromCode(quality);
+    }
+    if (dash.audio == null) {
+      audioUrl = '';
+      currentAudioQa = null;
+    }
+    _pickStreams(videoQa);
+    return true;
+  }
+
+  /// 播放器放不出来时来问要不要换地址，见 [SourceRenewer]
+  @visibleForTesting
+  Future<bool>? onSourceExpired({
+    required Duration position,
+    required bool resume,
+  }) {
+    if (!_ownsPlayer) return null;
+    // [playerInit] 正在换，换好后会重新打开
+    if (_renewing != null) return Future.value(true);
+    if (!_shouldRenewUrls(failed: true)) return null;
+    SmartDialog.showToast('播放地址已过期，正在重新获取');
+    return _renewSource(position, resume);
+  }
+
+  Future<bool> _renewSource(Duration position, bool resume) async {
+    final request = _urlRequest;
+    final renewed = await _renewUrls();
+    // 换集、重载或别的页面会自己打开新的视频
+    if (request != _urlRequest || !_ownsPlayer) return true;
+    if (!renewed) return false;
+    defaultST = position;
+    await playerInit(autoplay: resume);
+    return true;
   }
 
   Volume? volume;
@@ -1213,6 +1376,7 @@ class VideoDetailController extends GetxController
       return;
     }
     isQuerying = true;
+    _dropUrlRenewal();
     try {
       await _queryVideoUrl(fromReset, autoFullScreenFlag);
     } finally {
@@ -1243,9 +1407,10 @@ class VideoDetailController extends GetxController
 
     if (result case Success(:final response)) {
       data = response;
+      _urlAge = ElapsedTime();
       // The video is picked again below.
       _profile5Chosen = null;
-      if (data.dash != null) await _supplementVideoQualities();
+      if (data.dash != null) await _supplementVideoQualities(data);
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -1277,35 +1442,8 @@ class VideoDetailController extends GetxController
       final dash = data.dash;
       if (dash == null) {
         if (data.durl case final durl?) {
-          // it will cause all files to be opened simultaneously
-          if (durl.length > 1) {
-            // TODO: refa
-            final sb = StringBuffer('edl://!no_chapters;');
-            for (var i in durl) {
-              final video = VideoUtils.getCdnUrl(i.playUrls);
-              sb.write('%${video.length}%$video,length=${i.length! / 1000};');
-            }
-            videoUrl = sb.toString();
-          } else {
-            videoUrl = VideoUtils.getCdnUrl(durl.single.playUrls);
-          }
-
-          audioUrl = '';
-
-          // 实际为FLV/MP4格式，但已被淘汰，这里仅做兜底处理
-          final videoQuality = VideoQuality.fromFormat(
-            data.quality!,
-            data.supportFormats,
-          );
-          firstVideo = VideoItem(
-            id: data.quality!,
-            baseUrl: videoUrl,
-            codecs: 'avc1',
-            quality: videoQuality,
-          );
+          _useDurl(durl);
           _setVideoHeight();
-          currentDecodeFormats = VideoDecodeFormatType.AVC;
-          currentVideoQa.value = videoQuality;
           await initPlayerIfNeeded(autoFullScreenFlag);
           return;
         } else {
@@ -1368,6 +1506,37 @@ class VideoDetailController extends GetxController
       }
       result.toast();
     }
+  }
+
+  void _useDurl(List<Durl> durl) {
+    // it will cause all files to be opened simultaneously
+    if (durl.length > 1) {
+      // TODO: refa
+      final sb = StringBuffer('edl://!no_chapters;');
+      for (var i in durl) {
+        final video = VideoUtils.getCdnUrl(i.playUrls);
+        sb.write('%${video.length}%$video,length=${i.length! / 1000};');
+      }
+      videoUrl = sb.toString();
+    } else {
+      videoUrl = VideoUtils.getCdnUrl(durl.single.playUrls);
+    }
+
+    audioUrl = '';
+
+    // 实际为FLV/MP4格式，但已被淘汰，这里仅做兜底处理
+    final videoQuality = VideoQuality.fromFormat(
+      data.quality!,
+      data.supportFormats,
+    );
+    firstVideo = VideoItem(
+      id: data.quality!,
+      baseUrl: videoUrl,
+      codecs: 'avc1',
+      quality: videoQuality,
+    );
+    currentDecodeFormats = VideoDecodeFormatType.AVC;
+    currentVideoQa.value = videoQuality;
   }
 
   late final List<PostSegmentModel> postList = <PostSegmentModel>[];
@@ -1688,6 +1857,7 @@ class VideoDetailController extends GetxController
     defaultST = null;
     videoUrl = null;
     audioUrl = null;
+    _dropUrlRenewal();
 
     // danmaku
     savedDanmaku = null;
@@ -1982,6 +2152,10 @@ class VideoDetailController extends GetxController
               // An entered URL is the user's new choice, like a quality pick:
               // playerInit must not restore the Dolby Vision one over it.
               _profile5Chosen = null;
+              if (videoUrl != this.videoUrl || audioUrl != this.audioUrl) {
+                // Not known; its deadline tells once it fails.
+                _urlAge = null;
+              }
               this.videoUrl = videoUrl;
               this.audioUrl = audioUrl;
               playerInit();

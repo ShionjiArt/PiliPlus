@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
+import 'package:PiliPlus/plugin/pl_player/models/data_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/mpv_plan.dart';
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/system_player_video.dart';
@@ -157,6 +158,124 @@ void main() {
       calls.clear();
       expect(controller.refreshPlayer(), isNull);
       expect(calls, isEmpty);
+    });
+  });
+
+  group('expired URLs', () {
+    /// How the page was asked for new ones, and what it answers.
+    final asked = <(Duration, bool)>[];
+    late Future<bool>? Function() renew;
+
+    void use({SystemPlayer? system}) {
+      plans = 0;
+      controller.debugUseSystemPlayer(
+        system ?? player,
+        _source,
+        mpvPlan: (_) {
+          plans++;
+          return Completer<MpvPlan?>().future;
+        },
+        onSourceExpired: ({required position, required resume}) {
+          asked.add((position, resume));
+          return renew();
+        },
+      );
+    }
+
+    setUp(() {
+      asked.clear();
+      use();
+    });
+
+    Future<void> fail() {
+      sink.success({'id': player.id, 'type': 'error', 'message': '403'});
+      return pumpEventQueue();
+    }
+
+    test('are replaced instead of moving to mpv', () async {
+      final renewed = Completer<bool>();
+      renew = () => renewed.future;
+      await emit('playing', true);
+      sink.success({
+        'id': player.id,
+        'type': 'position',
+        'ms': 7200000,
+        'bufferedMs': 7200000,
+      });
+      await pumpEventQueue();
+      // The error stops it first.
+      await emit('playing', false);
+      await fail();
+      expect(asked, [(const Duration(hours: 2), true)]);
+      expect(controller.dataStatus.value, DataStatus.loading);
+
+      // More errors and taps while the page gets them.
+      await fail();
+      expect(controller.refreshPlayer(), isNull);
+      expect(asked, hasLength(1));
+
+      renewed.complete(true);
+      await pumpEventQueue();
+      expect(plans, 0);
+      expect(controller.usingSystemPlayer.value, isTrue);
+    });
+
+    test('that cannot be replaced fail as before', () async {
+      renew = () async => false;
+      await fail();
+      expect(asked, [(Duration.zero, false)]);
+      expect(plans, 1);
+      expect(controller.dataStatus.value, isNot(DataStatus.loading));
+    });
+
+    test('are not the reason: mpv takes over', () async {
+      renew = () => null;
+      await fail();
+      expect(asked, hasLength(1));
+      expect(plans, 1);
+    });
+
+    test('are replaced on a tap on the loading icon', () async {
+      renew = () async => true;
+      await controller.seekTo(const Duration(minutes: 3));
+      calls.clear();
+      await controller.refreshPlayer();
+      expect(asked, [(const Duration(minutes: 3), true)]);
+      expect(calls, isEmpty);
+
+      renew = () async => false;
+      await controller.refreshPlayer();
+      expect(methods(), ['load', 'play']);
+      expect((calls.first.arguments as Map)['startMs'], 180000);
+    });
+
+    testWidgets('are noticed when it only keeps loading', (tester) async {
+      // Listens in this zone, whose timers the test controls.
+      final player = (await tester.runAsync(SystemPlayer.create))!;
+      renew = () => null;
+      use(system: player);
+      Future<void> buffering(bool value) => tester.runAsync(() {
+        sink.success({'id': player.id, 'type': 'buffering', 'value': value});
+        return pumpEventQueue();
+      });
+      const interval = PlPlayerController.stallCheckInterval;
+
+      await buffering(true);
+      await tester.pump(interval ~/ 2);
+      await buffering(false);
+      await tester.pump(interval);
+      expect(asked, isEmpty);
+
+      await buffering(true);
+      await tester.pump(interval + const Duration(seconds: 1));
+      expect(asked, hasLength(1));
+      // They may expire later.
+      await tester.pump(interval);
+      expect(asked, hasLength(2));
+
+      await buffering(false);
+      await tester.pump(interval * 2);
+      expect(asked, hasLength(2));
     });
   });
 

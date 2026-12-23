@@ -41,22 +41,38 @@ class DynMentionPanel extends StatefulWidget {
       isScrollControlled: true,
       constraints: const BoxConstraints(),
       builder: (context) => ModalBottomSheetLayout.width(
-        child: DraggableScrollableSheet(
-          expand: false,
-          snap: true,
-          minChildSize: 0,
-          maxChildSize: 1,
-          initialChildSize: offset == 0 ? 0.65 : 1,
-          initialScrollOffset: offset,
-          snapSizes: const [0.65],
-          builder: (context, scrollController) => DynMentionPanel(
-            scrollController: scrollController,
-            onCachePos: onCachePos,
-            top: top,
-          ),
+        child: ValueListenableBuilder(
+          valueListenable: IOSNativeTabBar.verticalBarHidden,
+          builder: (context, _, _) {
+            final snapSizes = _snapSizes(context);
+            return DraggableScrollableSheet(
+              expand: false,
+              snap: true,
+              minChildSize: 0,
+              maxChildSize: 1,
+              initialChildSize: offset == 0 ? snapSizes.single : 1,
+              initialScrollOffset: offset,
+              snapSizes: snapSizes,
+              builder: (context, scrollController) => DynMentionPanel(
+                scrollController: scrollController,
+                onCachePos: onCachePos,
+                top: top,
+              ),
+            );
+          },
         ),
       ),
     );
+  }
+
+  /// 面板默认占 65% 高。合上竖屏的视频页里弹窗顶部要为摄像头让出一截，按剩下
+  /// 的高度算会矮一些，弹出键盘时盖住搜索框，所以把比例调高补回来
+  static List<double> _snapSizes(BuildContext context) {
+    const size = 0.65;
+    final inset = IOSNativeTabBar.sheetCameraInset(context);
+    if (inset == 0) return const [size];
+    final height = MediaQuery.sizeOf(context).height;
+    return [size * height / (height - inset)];
   }
 
   @override

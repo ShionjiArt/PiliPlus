@@ -440,13 +440,16 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       return;
     }
     padding = MediaQuery.viewPaddingOf(context);
-    if (IOSFoldableHelper.isIPhone && isPortrait && size.shortestSide >= 600) {
+    // 开合按物理尺寸判断，不受界面缩放影响
+    final isUnfolded = IOSFoldableHelper.isUnfolded;
+    if (IOSFoldableHelper.isIPhone && isPortrait && isUnfolded) {
       _fillTop = true;
       padding = padding.copyWith(top: 0);
     }
-    // 竖状态栏隐藏后横屏布局铺满它的位置。竖屏（合上）时摄像头在竖状态栏中，
-    // 只让播放器下方的内容铺满，见 _layoutV
-    if (!isPortrait && IOSNativeTabBar.verticalBarHidden.value) {
+    // 竖状态栏隐藏后，展开的横屏布局铺满它的位置：内屏的摄像头在屏幕下面。
+    // 合上时外屏的摄像头一直在竖状态栏里，横屏（横屏适配设为「开」）要让开；
+    // 竖屏只让播放器下方的内容铺满，见 _layoutV
+    if (!isPortrait && isUnfolded && IOSNativeTabBar.verticalBarHidden.value) {
       padding = padding.copyWith(left: 0, right: 0);
     }
   }

@@ -12,6 +12,7 @@ import 'package:PiliPlus/models/common/theme/theme_color_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/router/app_pages.dart';
 import 'package:PiliPlus/services/account_service.dart';
+import 'package:PiliPlus/services/download/download_migration.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/services/service_locator.dart';
@@ -83,6 +84,23 @@ Future<void> _initDownPath() async {
     downloadPath = externalStorageDirPath != null
         ? path.join(externalStorageDirPath, PathUtils.downloadDir)
         : defDownloadPath;
+  } else if (Platform.isIOS) {
+    // Documents 在系统的「文件」App 里看得到，缓存放在这里，日志要移走
+    try {
+      final docPath = (await getApplicationDocumentsDirectory()).path;
+      await LoggerUtils.moveLogs(from: docPath, to: appSupportDirPath);
+      final res = await migrateDownloadDir(
+        oldPath: defDownloadPath,
+        newPath: path.join(docPath, PathUtils.downloadDir),
+      );
+      downloadPath = res.downloadPath;
+      legacyDownloadPath = res.legacyPath;
+    } catch (e) {
+      downloadPath = defDownloadPath;
+      if (kDebugMode) {
+        debugPrint('download path error: $e');
+      }
+    }
   } else {
     downloadPath = defDownloadPath;
   }

@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert' show jsonDecode, jsonEncode;
-import 'dart:io' show Directory, File;
+import 'dart:io' show Directory, File, FileSystemException;
 
 import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/http/download.dart';
@@ -39,7 +39,6 @@ import 'package:synchronized/synchronized.dart';
 // ref https://github.com/10miaomiao/bilimiao2/blob/master/bilimiao-download/src/main/java/cn/a10miaomiao/bilimiao/download/DownloadService.kt
 
 class DownloadService extends GetxService {
-  static const _entryFile = 'entry.json';
   static const _indexFile = 'index.json';
   static const _maxDanmakuConcurrency = 4;
 
@@ -83,12 +82,22 @@ class DownloadService extends GetxService {
 
   Future<void> _readDownloadList() async {
     downloadList.clear();
-    final downloadDir = Directory(await _getDownloadPath());
-    await for (final dir in downloadDir.list()) {
-      if (dir is Directory) {
-        downloadList.addAll(await _readDownloadDirectory(dir));
+    for (final root in [await _getDownloadPath(), ?legacyDownloadPath]) {
+      // 目录可能在读取途中被用户用「文件」App 删掉
+      try {
+        await for (final dir in Directory(root).list()) {
+          if (dir is Directory) {
+            downloadList.addAll(await _readDownloadDirectory(dir));
+          }
+        }
+      } catch (e) {
+        if (kDebugMode) debugPrint('read download dir: $e');
       }
     }
+    // 新旧目录里可能有同一个视频：先留下载完的，其次留新目录里的
+    final cids = <int>{};
+    downloadList.retainWhere((e) => cids.add(e.cid));
+    waitDownloadQueue.retainWhere((e) => cids.add(e.cid));
     downloadList.sort((a, b) => b.timeUpdateStamp.compareTo(a.timeUpdateStamp));
   }
 
@@ -102,30 +111,34 @@ class DownloadService extends GetxService {
       return result;
     }
 
-    await for (final entryDir in pageDir.list()) {
-      if (entryDir is Directory) {
-        final entryDirPath = entryDir.path;
-        final entryFile = File(path.join(entryDirPath, _entryFile));
-        if (entryFile.existsSync()) {
-          try {
-            final entryJson = await entryFile.readAsString();
-            final entry =
-                BiliDownloadEntryInfo.fromJson(
-                    jsonDecode(entryJson),
-                    entryDirPath,
-                  )
-                  ..pageDirPath = pageDir.path
-                  ..entryDirPath = entryDirPath;
-            if (entry.isCompleted) {
-              result.add(entry);
-            } else {
-              waitDownloadQueue.add(entry..status = DownloadStatus.wait);
+    try {
+      await for (final entryDir in pageDir.list()) {
+        if (entryDir is Directory) {
+          final entryDirPath = entryDir.path;
+          final entryFile = File(path.join(entryDirPath, PathUtils.entryName));
+          if (entryFile.existsSync()) {
+            try {
+              final entryJson = await entryFile.readAsString();
+              final entry =
+                  BiliDownloadEntryInfo.fromJson(
+                      jsonDecode(entryJson),
+                      entryDirPath,
+                    )
+                    ..pageDirPath = pageDir.path
+                    ..entryDirPath = entryDirPath;
+              if (entry.isCompleted) {
+                result.add(entry);
+              } else {
+                waitDownloadQueue.add(entry..status = DownloadStatus.wait);
+              }
+            } catch (e) {
+              if (kDebugMode) debugPrint('read $entryDirPath: $e');
             }
-          } catch (_) {
-            if (kDebugMode) rethrow;
           }
         }
       }
+    } catch (e) {
+      if (kDebugMode) debugPrint('read ${pageDir.path}: $e');
     }
 
     return result;
@@ -269,7 +282,7 @@ class DownloadService extends GetxService {
   Future<void> _createDownload(BiliDownloadEntryInfo entry) async {
     final entryDir = await _getDownloadEntryDir(entry);
     final entryDirPath = entryDir.path;
-    final entryJsonFile = File(path.join(entryDirPath, _entryFile));
+    final entryJsonFile = File(path.join(entryDirPath, PathUtils.entryName));
     await entryJsonFile.writeAsString(jsonEncode(entry.toJson()));
     entry
       ..pageDirPath = entryDir.parent.path
@@ -604,6 +617,13 @@ class DownloadService extends GetxService {
 
   Future<void> _startDownload(BiliDownloadEntryInfo entry) async {
     try {
+      // 缓存目录可能被用户用「文件」App 删掉了，重新建好再继续
+      final entryDir = Directory(entry.entryDirPath);
+      if (!entryDir.existsSync()) {
+        await entryDir.create(recursive: true);
+        await _updateBiliDownloadEntryJson(entry);
+      }
+
       if (!await downloadDanmaku(entry: entry)) {
         return;
       }
@@ -750,9 +770,16 @@ class DownloadService extends GetxService {
     };
   }
 
-  Future<void> _updateBiliDownloadEntryJson(BiliDownloadEntryInfo entry) {
-    final entryJsonFile = File(path.join(entry.entryDirPath, _entryFile));
-    return entryJsonFile.writeAsString(jsonEncode(entry.toJson()));
+  Future<void> _updateBiliDownloadEntryJson(BiliDownloadEntryInfo entry) async {
+    final entryJsonFile = File(
+      path.join(entry.entryDirPath, PathUtils.entryName),
+    );
+    try {
+      await entryJsonFile.writeAsString(jsonEncode(entry.toJson()));
+    } on FileSystemException catch (e) {
+      // 缓存目录被用户删掉时，不能让暂停、完成等后续步骤也跟着中断
+      if (kDebugMode) debugPrint('update entry json: $e');
+    }
   }
 
   void _onReceive(int progress, int total) {

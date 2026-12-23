@@ -439,6 +439,67 @@ void main() {
     });
   });
 
+  group('video size', () {
+    setUp(() {
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+    });
+
+    tearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+    });
+
+    Future<void> report(WidgetTester tester, int width, int height) async {
+      await tester.runAsync(() {
+        sink.success({
+          'id': player.id,
+          'type': 'size',
+          'width': width,
+          'height': height,
+        });
+        return pumpEventQueue();
+      });
+      await tester.pump();
+    }
+
+    Future<Size> show(WidgetTester tester, {int? width, int? height}) async {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: .ltr,
+          child: Center(
+            child: SystemPlayerVideo(
+              key: UniqueKey(),
+              player: player,
+              width: width,
+              height: height,
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byType(SystemPlayerVideo));
+    }
+
+    testWidgets('reported before the widget exists counts', (tester) async {
+      // As old downloads record it.
+      expect(await show(tester, width: 0, height: 0), const Size(16, 9));
+      expect(await show(tester), const Size(16, 9));
+      expect(await show(tester, width: 32, height: 24), const Size(32, 24));
+
+      await report(tester, 90, 160);
+      expect(
+        tester.getSize(find.byType(SystemPlayerVideo)),
+        const Size(90, 160),
+      );
+      expect(await show(tester, width: 0, height: 0), const Size(90, 160));
+
+      // Another video.
+      await tester.runAsync(() => player.load(_source, headers: const {}));
+      expect(await show(tester, width: 0, height: 0), const Size(16, 9));
+    });
+  });
+
   group('automatic PiP', () {
     const pip = MethodChannel('com.example.piliplus/pip');
     final pipCalls = <MethodCall>[];

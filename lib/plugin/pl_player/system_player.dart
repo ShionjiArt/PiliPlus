@@ -68,7 +68,11 @@ class SystemPlayerSource {
 /// Dart side of `ios/Runner/SystemPlayerPlugin.swift`: AVPlayer for HDR /
 /// Dolby Vision (and optionally all on-demand) videos on iOS.
 class SystemPlayer {
-  SystemPlayer._(this.id);
+  SystemPlayer._(this.id) {
+    _sizeSubscription = size.listen((size) {
+      if (size.$1 > 0 && size.$2 > 0) _lastSize = size;
+    });
+  }
 
   static const _channel = MethodChannel('piliplus/system_player');
   static const _events = EventChannel('piliplus/system_player/events');
@@ -119,6 +123,14 @@ class SystemPlayer {
     _canPlayFastForward = e['value'] as bool;
     return _canPlayFastForward;
   });
+
+  late final StreamSubscription<(int, int)> _sizeSubscription;
+  (int, int)? _lastSize;
+
+  /// The current item's video size, once AVPlayer has reported it. It does so
+  /// only once, and with a resume position always before the video widget
+  /// listens to [size].
+  (int, int)? get lastSize => _lastSize;
 
   Duration _lastPosition = Duration.zero;
   DateTime _lastPositionAt = DateTime.now();
@@ -207,6 +219,7 @@ class SystemPlayer {
     _lastPosition = start ?? Duration.zero;
     _lastPositionAt = DateTime.now();
     _duration = Duration.zero;
+    _lastSize = null;
     // Not known for the new item until AVPlayer has it ready.
     _canPlayFastForward = false;
     return _channel.invokeMethod<String>('load', {
@@ -250,7 +263,10 @@ class SystemPlayer {
       (await _channel.invokeMapMethod<String, Object?>('info', {'id': id})) ??
       const {};
 
-  Future<void> dispose() => _channel.invokeMethod('dispose', {'id': id});
+  Future<void> dispose() {
+    _sizeSubscription.cancel();
+    return _channel.invokeMethod('dispose', {'id': id});
+  }
 
   static Future<bool> supportsHardwareDecode(String codec) async =>
       await _channel.invokeMethod<bool>('supportsHardwareDecode', {

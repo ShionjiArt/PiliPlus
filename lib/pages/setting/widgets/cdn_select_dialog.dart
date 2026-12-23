@@ -482,7 +482,7 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
   Future<void> _inputCustom() async {
     final host = await showDialog<String>(
       context: context,
-      builder: (context) => _CdnInputDialog(
+      builder: (context) => CdnInputDialog(
         initialValue: VideoUtils.activeCustomHost,
       ),
     );
@@ -587,16 +587,23 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
   }
 }
 
-class _CdnInputDialog extends StatefulWidget {
-  const _CdnInputDialog({this.initialValue});
+/// 输入节点的对话框。点播返回节点域名；直播返回拼在直播路径前面的地址，
+/// 留空时返回空字符串，表示恢复默认。
+class CdnInputDialog extends StatefulWidget {
+  const CdnInputDialog({
+    super.key,
+    this.initialValue,
+    this.isLive = false,
+  });
 
   final String? initialValue;
+  final bool isLive;
 
   @override
-  State<_CdnInputDialog> createState() => _CdnInputDialogState();
+  State<CdnInputDialog> createState() => _CdnInputDialogState();
 }
 
-class _CdnInputDialogState extends State<_CdnInputDialog> {
+class _CdnInputDialogState extends State<CdnInputDialog> {
   late final TextEditingController _controller;
 
   /// 上一次的输入，用来认出一次粘贴进来的整段文字
@@ -605,12 +612,14 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
   /// 格式、域名不对的错误先不显示（可能只是还没输完），等按了键盘上的完成键，
   /// 或者一次粘贴进来整段文字时再显示。空格、中文、@、端口这类一定不对的
   /// 字符，打字时马上提示。
-  bool _showAllErrors = false;
+  late bool _showAllErrors;
 
   @override
   void initState() {
     super.initState();
     _lastText = widget.initialValue ?? '';
+    // 以前存下的值不合法时，打开就说明原因
+    _showAllErrors = _lastText.trim().isNotEmpty && _errorOf(_lastText) != null;
     _controller = TextEditingController(text: _lastText);
   }
 
@@ -619,6 +628,17 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
     _controller.dispose();
     super.dispose();
   }
+
+  String? _normalize(String text) => widget.isLive
+      ? VideoUtils.normalizeLiveCdnUrl(text)
+      : VideoUtils.normalizeCustomCDNHost(text);
+
+  String? _errorOf(String text, {bool definiteOnly = false}) => widget.isLive
+      ? VideoUtils.liveCdnUrlError(text, definiteOnly: definiteOnly)
+      : VideoUtils.customCDNHostError(text, definiteOnly: definiteOnly);
+
+  bool _canConfirm(String text) =>
+      _normalize(text) != null || (widget.isLive && text.trim().isEmpty);
 
   void _onChanged(String text) {
     final pasted = text.length - _lastText.length > 1;
@@ -631,16 +651,29 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
   }
 
   void _onConfirm() {
-    final host = VideoUtils.normalizeCustomCDNHost(_controller.text);
-    if (host != null) {
-      Navigator.pop(context, host);
-    } else if (_controller.text.trim().isNotEmpty) {
+    final text = _controller.text;
+    if (_canConfirm(text)) {
+      Navigator.pop(context, _normalize(text) ?? '');
+    } else if (text.trim().isNotEmpty) {
       setState(() => _showAllErrors = true);
+    }
+  }
+
+  Future<void> _pickLiveNode() async {
+    final node = await showDialog<String>(
+      context: context,
+      builder: (context) => const CdnNodeDialog(isLive: true),
+    );
+    if (node != null && mounted) {
+      Navigator.pop(context, node);
     }
   }
 
   /// 输入可用时，说明实际会用哪个节点
   String _describe(String input, String host) {
+    if (widget.isLive) {
+      return input.trim() == host ? '可以使用' : '将使用：$host';
+    }
     if (VideoUtils.builtinServiceOf(host) case final service?) {
       return '会改用内置选项：${service.desc}';
     }
@@ -656,43 +689,58 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('手动输入节点'),
+      title: Text(widget.isLive ? '直播 CDN 设置' : '手动输入节点'),
       constraints: const BoxConstraints.tightFor(width: 320),
-      content: ValueListenableBuilder<TextEditingValue>(
-        valueListenable: _controller,
-        builder: (context, value, _) {
-          final text = value.text;
-          // 还没输入时不提示错误，只让「确定」不可点
-          final error = text.trim().isEmpty
-              ? null
-              : VideoUtils.customCDNHostError(
-                  text,
-                  definiteOnly: !_showAllErrors,
-                );
-          final host = VideoUtils.normalizeCustomCDNHost(text);
-          return TextField(
-            controller: _controller,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            enableSuggestions: false,
-            // 关掉「智能标点」，否则节点里的 `--` 会被换成破折号
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              hintText: 'upos-sz-mirrorali.bilivideo.com',
-              helperText: host == null
-                  ? '填写 B 站视频节点的域名，也可以粘贴整条视频链接'
-                  : _describe(text, host),
-              helperMaxLines: 3,
-              errorText: error,
-              errorMaxLines: 3,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _controller,
+            builder: (context, value, _) {
+              final text = value.text;
+              // 还没输入时不提示错误；点播这时「确定」不可点
+              final error = text.trim().isEmpty
+                  ? null
+                  : _errorOf(text, definiteOnly: !_showAllErrors);
+              final host = _normalize(text);
+              return TextField(
+                controller: _controller,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                enableSuggestions: false,
+                // 关掉「智能标点」，否则节点里的 `--` 会被换成破折号
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  hintText: widget.isLive
+                      ? 'd1--cn-gotcha204.bilivideo.com'
+                      : 'upos-sz-mirrorali.bilivideo.com',
+                  helperText: host != null
+                      ? _describe(text, host)
+                      : widget.isLive
+                      ? '填写直播节点的域名，也可以粘贴整条直播流链接；留空恢复默认'
+                      : '填写 B 站视频节点的域名，也可以粘贴整条视频链接',
+                  helperMaxLines: 3,
+                  errorText: error,
+                  errorMaxLines: 3,
+                ),
+                onChanged: _onChanged,
+                onSubmitted: (_) => _onConfirm(),
+              );
+            },
+          ),
+          if (widget.isLive) ...[
+            const SizedBox(height: 4),
+            TextButton.icon(
+              icon: const Icon(Icons.travel_explore_outlined, size: 18),
+              label: const Text('从节点列表选择'),
+              onPressed: _pickLiveNode,
             ),
-            onChanged: _onChanged,
-            onSubmitted: (_) => _onConfirm(),
-          );
-        },
+          ],
+        ],
       ),
       actions: [
         TextButton(
@@ -705,9 +753,7 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _controller,
           builder: (context, value, _) => TextButton(
-            onPressed: VideoUtils.normalizeCustomCDNHost(value.text) == null
-                ? null
-                : _onConfirm,
+            onPressed: _canConfirm(value.text) ? _onConfirm : null,
             child: const Text('确定'),
           ),
         ),

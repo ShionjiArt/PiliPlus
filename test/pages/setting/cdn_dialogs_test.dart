@@ -15,23 +15,26 @@ import 'package:material_ui/material_ui.dart';
 
 const _node = 'cn-sh-ct-01-01.bilivideo.com';
 
-Widget _app(Widget dialog, {Brightness brightness = Brightness.light}) =>
-    MaterialApp(
-      theme: ThemeData(brightness: brightness),
-      home: Scaffold(
-        body: Builder(
-          builder: (context) => Center(
-            child: TextButton(
-              onPressed: () => showDialog(
-                context: context,
-                builder: (_) => dialog,
-              ),
-              child: const Text('open'),
-            ),
-          ),
+Widget _app(
+  Widget dialog, {
+  Brightness brightness = Brightness.light,
+  void Function(Object?)? onResult,
+}) => MaterialApp(
+  theme: ThemeData(brightness: brightness),
+  home: Scaffold(
+    body: Builder(
+      builder: (context) => Center(
+        child: TextButton(
+          onPressed: () => showDialog(
+            context: context,
+            builder: (_) => dialog,
+          ).then((res) => onResult?.call(res)),
+          child: const Text('open'),
         ),
       ),
-    );
+    ),
+  ),
+);
 
 Future<void> _setView(WidgetTester tester, Size size) async {
   tester.view
@@ -210,6 +213,70 @@ void main() {
     await tester.enterText(find.byType(TextField), 'c');
     await tester.pump();
     expect(_decorationOf(tester).errorText, isNull);
+  });
+
+  group('直播 CDN', () {
+    const live = 'https://d1--cn-gotcha204.bilivideo.com';
+    final results = <Object?>[];
+
+    Future<void> open(WidgetTester tester, [String? initialValue]) async {
+      results.clear();
+      await _setView(tester, const Size(466, 678));
+      await tester.pumpWidget(
+        _app(
+          CdnInputDialog(isLive: true, initialValue: initialValue),
+          onResult: results.add,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('不合法时说明原因并禁用「确定」', (tester) async {
+      await open(tester);
+      // 留空表示恢复默认，可以确定
+      expect(_confirmOf(tester), isNotNull);
+      expect(_decorationOf(tester).errorText, isNull);
+
+      await tester.enterText(find.byType(TextField), 'd1 cn.bilivideo.com');
+      await tester.pump();
+      expect(_decorationOf(tester).errorText, '地址里不能有空格');
+      expect(_confirmOf(tester), isNull);
+      // 键盘上的完成键也一样
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(results, isEmpty);
+
+      await tester.enterText(find.byType(TextField), '$live/live-bvc/1.flv?a');
+      await tester.pump();
+      expect(_decorationOf(tester).errorText, isNull);
+      expect(_decorationOf(tester).helperText, '将使用：$live');
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(results, [live]);
+    });
+
+    testWidgets('以前存下的不合法的值，打开就提示，清空后可以恢复默认', (tester) async {
+      await open(tester, 'https://live.bilibili.com/1');
+      expect(_decorationOf(tester).errorText, contains('网页链接'));
+      expect(_confirmOf(tester), isNull);
+
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      expect(_decorationOf(tester).errorText, isNull);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(results, ['']);
+    });
+
+    test('保存和恢复默认', () async {
+      await VideoUtils.applyLiveCdnUrl('d1--cn-gotcha204.bilivideo.com');
+      expect(VideoUtils.liveCdnUrl, live);
+      expect(Pref.liveCdnUrl, live);
+      await VideoUtils.applyLiveCdnUrl('');
+      expect(VideoUtils.liveCdnUrl, isNull);
+      expect(GStorage.setting.containsKey(SettingBoxKey.liveCdnUrl), isFalse);
+    });
   });
 
   testWidgets('节点对话框：用着内置选项时选中列表里对应的那一行', (tester) async {

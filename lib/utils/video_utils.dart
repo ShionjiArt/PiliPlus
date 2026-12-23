@@ -27,6 +27,9 @@ abstract final class VideoUtils {
   /// 所以这里放进什么都不会让 [getCdnUrl] 抛异常。界面请用
   /// [applyCustomCDNSelection] 修改，不要直接写这个值或存储。
   static String? customCDNUrl = Pref.customCDNUrl;
+
+  /// 用户填的直播 CDN（存储里的原值）。和 [customCDNUrl] 一样读取时再校验，
+  /// 用 [normalizeLiveCdnUrl]。
   static String? liveCdnUrl = Pref.liveCdnUrl;
   static bool disableAudioCDN = Pref.disableAudioCDN;
 
@@ -149,6 +152,108 @@ abstract final class VideoUtils {
   }) {
     final result = _parseCustomHost(value);
     return !definiteOnly || result.definite ? result.error : null;
+  }
+
+  static final _newlineRegex = RegExp(r'[\r\n]+');
+  static final _schemeRegex = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://');
+  static final _trailingSlashRegex = RegExp(r'/+$');
+  // 比 [_hostnameRegex] 宽松：允许下划线和没有点的内网主机名
+  static final _liveHostRegex = RegExp(r'^(?:[a-z0-9_-]+\.)*[a-z0-9_-]+\.?$');
+
+  /// 把直播 CDN 的输入整理成可以直接拼在直播路径前面的前缀。这里也可能填自建的
+  /// 反向代理，所以比点播宽松：保留 http、端口和路径，不限制域名；粘贴的是整条
+  /// 直播流链接时只留路径之前的部分。[definite] 的含义同 [_parseCustomHost]。
+  static ({String? url, String? error, bool definite}) _parseLiveCdn(
+    String? value,
+  ) {
+    ({String? url, String? error, bool definite}) fail(
+      String error, {
+      bool definite = false,
+    }) => (url: null, error: error, definite: definite);
+
+    var text =
+        value
+            ?.replaceAll(_newlineRegex, '')
+            .trim()
+            .replaceAll(_smartDashRegex, '--') ??
+        '';
+    if (text.isEmpty) {
+      return fail('请输入直播节点');
+    }
+    if (_whitespaceRegex.hasMatch(text)) {
+      return fail('地址里不能有空格', definite: true);
+    }
+    if (text.codeUnits.any((c) => c > 0x7e)) {
+      return fail('地址里不能有中文或全角字符', definite: true);
+    }
+    final hasScheme = _schemeRegex.hasMatch(text);
+    if (!hasScheme) {
+      text = 'https://$text';
+    }
+    final uri = Uri.tryParse(text);
+    if (uri == null) {
+      return fail('地址格式不正确');
+    }
+    if (uri.scheme != 'https' && uri.scheme != 'http') {
+      return fail('只支持 http 或 https 地址', definite: true);
+    }
+    final host = uri.host.toLowerCase();
+    // 带冒号的是 IPv6，Uri 已经检查过
+    if (!host.contains(':') && !_liveHostRegex.hasMatch(host)) {
+      return fail('地址格式不正确');
+    }
+    // 没写协议、也没有点和端口的，只可能是还没输完
+    if (!hasScheme && !uri.hasPort && !host.contains('.')) {
+      return fail('地址格式不正确');
+    }
+    if (host == 'b23.tv' || '.$host'.endsWith('.bilibili.com')) {
+      return fail('这是网页链接，请填写直播节点的域名');
+    }
+    final pathStart = text.indexOf('/live-bvc/');
+    if (_mediaHostSuffixes.any(host.endsWith)) {
+      if (pathStart != -1 || uri.hasQuery) {
+        text = uri.origin;
+      }
+    } else if (pathStart != -1) {
+      // 代理地址里 /live-bvc/ 之前可能还有别的路径，要留着
+      text = text.substring(0, pathStart);
+    }
+    if (text.contains('#')) {
+      return fail('地址里不能有 #', definite: true);
+    }
+    return (
+      url: text.replaceFirst(_trailingSlashRegex, ''),
+      error: null,
+      definite: false,
+    );
+  }
+
+  /// 整理直播 CDN 的输入或存储值，结果直接拼在直播路径前面；不能用时返回 null。
+  static String? normalizeLiveCdnUrl(String? value) => _parseLiveCdn(value).url;
+
+  /// 直播 CDN 不能用时的中文原因，可以用时返回 null。[definiteOnly] 同
+  /// [customCDNHostError]。
+  static String? liveCdnUrlError(String? value, {bool definiteOnly = false}) {
+    final result = _parseLiveCdn(value);
+    return !definiteOnly || result.definite ? result.error : null;
+  }
+
+  /// 当前直播 CDN 的展示文本
+  static String liveCdnDesc() {
+    if (liveCdnUrl == null) {
+      return '默认';
+    }
+    return normalizeLiveCdnUrl(liveCdnUrl) ?? '默认（保存的地址无效，未使用）';
+  }
+
+  /// 保存直播 CDN；传空字符串恢复默认。
+  static Future<void> applyLiveCdnUrl(String value) async {
+    final url = liveCdnUrl = normalizeLiveCdnUrl(value);
+    if (url == null) {
+      await GStorage.setting.delete(SettingBoxKey.liveCdnUrl);
+    } else {
+      await GStorage.setting.put(SettingBoxKey.liveCdnUrl, url);
+    }
   }
 
   /// 保存 CDN 节点选择的唯一入口：写存储并更新静态变量。
@@ -372,7 +477,10 @@ abstract final class VideoUtils {
 
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {
     final urlInfo = e.urlInfo.getOrFirst(index);
-    return (liveCdnUrl ?? urlInfo.host) + e.baseUrl + urlInfo.extra;
+    // 存储里可能有以前没校验就存下的值，不合法时当没设
+    return (normalizeLiveCdnUrl(liveCdnUrl) ?? urlInfo.host) +
+        e.baseUrl +
+        urlInfo.extra;
   }
 
   static VideoDecodeFormatType selectCodec(

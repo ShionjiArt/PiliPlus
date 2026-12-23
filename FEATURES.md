@@ -92,6 +92,7 @@
 - [x] 修复存储空间满等写入出错时，残缺的缓存仍显示「已完成」：现在照常续传，重试几次仍失败就标为失败（[#53](https://github.com/ShionjiART/PiliPlus/pull/53)）
 - [x] iOS 的离线缓存可以在「文件」App 里直接看到：我的 iPhone → PiliPlus → download，仍会进系统备份；旧缓存在更新后第一次启动时自动搬过去。之后如果退回 v9 或更早的版本，离线缓存列表会暂时是空的，重新更新就会恢复，不要因此卸载 App。目录按编号命名，多数视频的画面和声音是分开的两个文件（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 - [x] 一个缓存失败后，后面排队的会接着下载；大文件中途多次切换网络也能续传下完；自定义节点失效时换回内置 CDN 的地址；刚开始时点暂停会真的停下（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 修复下载途中缓存记录可能被写坏，重启后这个缓存从列表里消失（原版也有）（[#82](https://github.com/ShionjiArt/PiliPlus/pull/82)）
 - [x] 离线视频退到后台后被划掉，不再丢失观看进度；文件夹里只有一集且设为「列表循环」时会重播（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 
 ## 投屏

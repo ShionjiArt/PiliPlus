@@ -113,10 +113,13 @@ class DownloadService extends GetxService {
         if (kDebugMode) debugPrint('read download dir: $e');
       }
     }
-    // 新旧目录里可能有同一个视频：先留下载完的，其次留新目录里的
-    final cids = <int>{};
-    downloadList.retainWhere((e) => cids.add(e.cid));
-    waitDownloadQueue.retainWhere((e) => cids.add(e.cid));
+    // 新旧目录里可能有同一个视频：先留下载完的，其次留新目录里的。
+    // 桌面端更改缓存路径后，队列里排在前面的是原来目录的，不能这样去重
+    if (legacyDownloadPath != null) {
+      final cids = <int>{};
+      downloadList.retainWhere((e) => cids.add(e.cid));
+      waitDownloadQueue.retainWhere((e) => cids.add(e.cid));
+    }
     downloadList.sort((a, b) => b.timeUpdateStamp.compareTo(a.timeUpdateStamp));
   }
 

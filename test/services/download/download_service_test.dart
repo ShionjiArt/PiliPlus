@@ -265,6 +265,19 @@ void main() {
       });
     });
 
+    test('桌面端更改缓存路径后，新目录里没下完的不会被原来的顶掉', () async {
+      final entry = _create(downloadPath, 7);
+      final service = await read();
+      Directory(downloadPath).renameSync('${dir.path}/moved');
+      downloadPath = '${dir.path}/moved';
+      service.initDownloadList();
+      await service.waitForInitialization;
+      expect(
+        service.waitDownloadQueue.map((e) => e.entryDirPath),
+        unorderedEquals([entry.entryDirPath, '$downloadPath/1/c_7']),
+      );
+    });
+
     test('旧目录不存在时不影响新目录', () async {
       legacyDownloadPath = '${dir.path}/missing';
       _create(downloadPath, 1, done: true);

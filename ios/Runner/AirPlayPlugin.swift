@@ -502,6 +502,10 @@ final class AirPlayPlugin: NSObject, FlutterPlugin, AVRoutePickerViewDelegate {
       // Present but invisible: the device list is anchored to it.
       picker.alpha = 0.011
       picker.isUserInteractionEnabled = false
+      // It stays in the window: keep VoiceOver from finding it on every page.
+      picker.accessibilityElementsHidden = true
+      // Follow the corner when the window rotates, folds or unfolds.
+      picker.autoresizingMask = [.flexibleLeftMargin, .flexibleBottomMargin]
       self.picker = picker
     }
     if picker.superview !== window {

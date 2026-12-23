@@ -178,7 +178,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   int get positionInMilliseconds => currentPosition.inMilliseconds;
 
   /// Playback position of whichever engine is active.
-  Duration get currentPosition => usingSystemPlayer.value
+  Duration get currentPosition => _isHeld
+      ? _pendingStart!.position ?? Duration.zero
+      : usingSystemPlayer.value
       ? _systemPlayer!.currentPosition
       : videoPlayerController?.state.position ?? Duration.zero;
 
@@ -187,7 +189,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Duration _startPosition = Duration.zero;
 
   /// Where to go on when the source has to be opened again.
-  Duration get _resumePosition {
+  Duration get resumePosition {
     final position = currentPosition;
     return position > Duration.zero ? position : _startPosition;
   }
@@ -870,6 +872,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   bool _processing = false;
   bool get processing => _processing;
+  @visibleForTesting
+  bool get debugAutoPlay => _autoPlay;
 
   /// 每次 [setDataSource] 加一。较早的调用被较新的取代后（例如快速切换视频），
   /// 不再去改播放器状态，以免旧视频盖掉新视频。
@@ -910,6 +914,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     final gen = ++_sourceGen;
     bool isStale() => gen != _sourceGen;
+    _setPendingStart(null);
     try {
       _processing = true;
       this.isLive = isLive;
@@ -956,7 +961,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         // mpv could not open an expired URL either.
         if (failure != null) {
           if (_renewSource(resume: autoplay) case final renewing?) {
-            if (await renewing || isStale()) return;
+            final start = await renewing;
+            if (start == null || isStale()) return;
+            _autoPlay = start.play;
+            seekTo = start.position;
           }
         }
         // A system player that tried this video may have read its stream,
@@ -1323,27 +1331,82 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _playerCount != 0 &&
       _systemLoadedGen == _sourceGen &&
       _movingToMpvGen != _sourceGen &&
-      _renewingGen != _sourceGen;
+      _pendingStart == null;
 
   /// The [setDataSource] call whose video [_continueWithMpv] is moving to
   /// mpv. The system player still plays while mpv's playback is planned, and
   /// another error or menu pick meanwhile must not start a second move.
   int? _movingToMpvGen;
 
-  /// The [setDataSource] call whose URLs the page is replacing with new ones.
-  int? _renewingGen;
+  /// Set while the page gets new URLs, until it opens the video with them.
+  SourceStart? _pendingStart;
+
+  void _setPendingStart(SourceStart? start) {
+    _pendingStart?.cancelled = true;
+    _pendingStart = start;
+  }
+
+  bool get _isHeld => _pendingStart?.held ?? false;
+
+  /// [playerStatus] once the engine has stopped. It stops while the page gets
+  /// new URLs because it cannot play on; the video still opens playing.
+  PlayerStatus get _stoppedStatus =>
+      _pendingStart?.play == true ? .playing : .paused;
+
+  /// The page is about to open a video, but has to get new URLs for it first.
+  /// Until then the player still has an older video, maybe another page's:
+  /// that must not play or finish loading, and [play], [pause] and [seekTo]
+  /// are about the new one. The page then opens it as the result says, or
+  /// calls [releaseSource].
+  SourceStart holdSource({
+    required bool play,
+    Duration? position,
+    Duration? duration,
+  }) {
+    _sourceGen++;
+    _processing = false;
+    if (_enginePlaying) _pauseEngine();
+    final start = SourceStart(play: play, position: position, held: true);
+    _setPendingStart(start);
+    playerStatus = play ? .playing : .paused;
+    dataStatus.value = .loading;
+    _startPosition = position ?? Duration.zero;
+    this.position.value = _startPosition.inSeconds;
+    if (duration != null) updateDuration(duration);
+    return start;
+  }
+
+  /// The page does not open the video of [holdSource] after all.
+  void releaseSource(SourceStart start) {
+    if (!start.held || start != _pendingStart) return;
+    _setPendingStart(null);
+    playerStatus = .paused;
+    dataStatus.value = .loaded;
+  }
+
+  /// [play] or [pause] while [_isHeld]: nothing plays yet, so no engine tells.
+  void _onHeldStatus(PlayerStatus status) {
+    playerStatus = status;
+    status.isPlaying ? _stopWakeLockTimer() : _startWakeLockTimer();
+    _updatePlaybackState();
+    for (final element in _statusListeners.toList()) {
+      element(status);
+    }
+  }
 
   /// Has the page open the video again with new URLs if the current ones have
-  /// expired: opening those again fails, with either player. See
-  /// [SourceRenewer] for the result.
-  Future<bool>? _renewSource({required bool resume}) {
+  /// expired: opening those again fails, with either player. Null if they have
+  /// not. Completes with null once the page has done so or something newer
+  /// replaces the video, or with how to go on without new URLs.
+  Future<SourceStart?>? _renewSource({required bool resume}) {
     if (_playerCount == 0) return null;
-    final renewing = _onSourceExpired?.call(
-      position: _resumePosition,
-      resume: resume,
-    );
+    assert(_pendingStart == null);
+    final start = SourceStart(play: resume, position: resumePosition);
+    final renewing = _onSourceExpired?.call(start);
     if (renewing == null) return null;
-    final gen = _renewingGen = _sourceGen;
+    _setPendingStart(start);
+    // Stopped by the failure, not by the user.
+    if (resume) playerStatus = .playing;
     final status = dataStatus.value;
     dataStatus.value = .loading;
     return renewing
@@ -1352,10 +1415,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           return false;
         })
         .then((renewed) {
-          if (_renewingGen == gen) _renewingGen = null;
-          if (gen != _sourceGen) return true;
-          if (!renewed) dataStatus.value = status;
-          return renewed;
+          if (start == _pendingStart) _pendingStart = null;
+          if (renewed || start.cancelled) return null;
+          dataStatus.value = status;
+          return start;
         });
   }
 
@@ -1389,7 +1452,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final plan = await _planMpv(_systemPlayer);
     if (_movingToMpvGen == gen) _movingToMpvGen = null;
     if (isStale()) return;
-    final position = _startPosition = _resumePosition;
+    final position = _startPosition = resumePosition;
     await _closeSystemPlayer();
     if (isStale()) return;
     await _createVideoController(
@@ -1443,7 +1506,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         (stoppedAt != null &&
             DateTime.now().difference(stoppedAt) < const Duration(seconds: 1));
     if (_renewSource(resume: resume) case final renewing?) {
-      if (await renewing || !_canSwitchToMpv) return;
+      final start = await renewing;
+      if (start == null || !_canSwitchToMpv) return;
+      resume = start.play;
     }
     await _continueWithMpv(
       resume: resume,
@@ -1580,9 +1645,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// While a video loads, it opens by itself. Refreshing would open the
   /// previous one again, or cancel the load of the system player.
   bool get _isOpening =>
-      _processing ||
-      _movingToMpvGen == _sourceGen ||
-      _renewingGen == _sourceGen;
+      _processing || _movingToMpvGen == _sourceGen || _pendingStart != null;
 
   Future<void>? refreshPlayer() {
     if (_isOpening || dataSource is FileSource) return null;
@@ -1592,30 +1655,38 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return _reopen();
   }
 
-  Future<void> _reopenUnless(Future<bool> renewing) async {
-    if (await renewing || _isOpening || _playerCount == 0) return;
-    await _reopen();
+  /// Opens the video again with the old URLs if the page got no new ones.
+  Future<void> _reopenUnless(Future<SourceStart?> renewing) async {
+    final start = await renewing;
+    if (start == null || _isOpening || _playerCount == 0) return;
+    await _reopen(start);
   }
 
-  Future<void>? _reopen() {
+  Future<void>? _reopen([SourceStart? start]) {
+    final play = start?.play ?? true;
+    // Opening it sets the engine to zero, where it stays if that fails.
+    _startPosition = start?.position ?? resumePosition;
     if (usingSystemPlayer.value) {
-      return _refreshSystemPlayer(_systemPlayer!);
+      return _refreshSystemPlayer(_systemPlayer!, play: play);
     }
     if (_videoPlayerController case final ctr?
         when _mpvOpenedGen == _sourceGen && ctr.current.isNotEmpty) {
       var media = ctr.current.last;
-      if (!isLive) media = media.copyWith(start: _resumePosition);
-      return ctr.open(media, play: true);
+      if (!isLive) media = media.copyWith(start: _startPosition);
+      return ctr.open(media, play: play);
     }
     return null;
   }
 
-  Future<void> _refreshSystemPlayer(SystemPlayer player) async {
+  Future<void> _refreshSystemPlayer(
+    SystemPlayer player, {
+    required bool play,
+  }) async {
     final gen = _sourceGen;
     final error = await player.load(
       _systemSource!,
       headers: systemPlayerHeaders,
-      start: _resumePosition,
+      start: _startPosition,
       bufferSec: Pref.bufferSec,
     );
     // Another video or mpv took over, or another refresh cancelled this one.
@@ -1625,10 +1696,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         error == SystemPlayer.cancelled) {
       return;
     }
-    if (error == null) {
+    if (error != null) {
+      await _fallbackToMpv(error, resume: play);
+    } else if (play) {
       await player.play();
-    } else {
-      await _fallbackToMpv(error, resume: true);
     }
   }
 
@@ -1722,7 +1793,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _subscriptions = [
       stream.playing.listen(_onPlayingChanged),
       stream.completed.listen((bool completed) {
-        if (completed) _onMpvCompleted();
+        if (completed) onMpvCompleted();
       }),
       stream.position.listen(_onPosition),
       stream.duration.listen(_onDuration),
@@ -1811,6 +1882,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // Shared by the mpv and system player listeners.
   void _onPlayingChanged(bool playing) {
+    if (_isHeld) return;
     if (playing) {
       _hwdecRecovery?.onPlaying();
       playerStatus = .playing;
@@ -1826,7 +1898,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       }
     } else {
-      playerStatus = .paused;
+      playerStatus = _stoppedStatus;
       _startWakeLockTimer();
       _disableAutoEnterPip();
       _updateIOSPip();
@@ -1844,13 +1916,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   /// mpv 读不到后面的数据时也会当成播完了，例如地址过期后拖动进度
-  void _onMpvCompleted() {
+  @visibleForTesting
+  void onMpvCompleted() {
     final left = durationInMilliseconds - positionInMilliseconds;
-    if (left > 5000 && !_isOpening) {
+    if (left > 5000) {
+      // 正在重新打开，或等着新地址，不能跳到下一集
+      if (_isOpening) return;
       if (_renewSource(resume: true) case final renewing?) {
-        renewing.then((renewed) {
-          if (!renewed) _onCompleted();
-        });
+        _reopenUnless(renewing);
         return;
       }
     }
@@ -1858,6 +1931,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _onCompleted() {
+    if (_isHeld) return;
     playerStatus = .completed;
     _startWakeLockTimer();
 
@@ -1869,6 +1943,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _onPosition(Duration position) {
+    if (_isHeld) return;
+    if (_pendingStart case final start?
+        when playerStatus.isPlaying && !isBuffering.value) {
+      // 没等到新地址就自己接着播了，换好后从播到的地方继续。误报播完时 mpv
+      // 可能跳到片尾，不算
+      final ahead = position - (start.position ?? Duration.zero);
+      if (ahead > Duration.zero && ahead < const Duration(seconds: 2)) {
+        start.position = position;
+      }
+    }
     final posInSeconds = position.inSeconds;
 
     if (posInSeconds != this.position.value) {
@@ -1891,6 +1975,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _onDuration(Duration duration) {
+    if (_isHeld) return;
     updateDuration(duration);
     _updateIOSPip();
   }
@@ -1927,9 +2012,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       if (!isBuffering.value) {
         _updateStallTimer();
       } else if (!_isOpening) {
-        _renewSource(resume: playerStatus.isPlaying);
+        _renewStalledSource();
       }
     });
+  }
+
+  Future<void> _renewStalledSource() async {
+    final start = await _renewSource(resume: playerStatus.isPlaying);
+    // 没换到就继续等。但等的时候 mpv 可能当成播完了，见 [onMpvCompleted]
+    if (start != null &&
+        !_isOpening &&
+        (_videoPlayerController?.state.completed ?? false)) {
+      await _reopen(start);
+    }
   }
 
   /// 移除事件监听
@@ -1946,8 +2041,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     _heartDuration = position.inSeconds;
     _startPosition = position;
+    _pendingStart?.position = position;
 
     danmakuController?.clear();
+    if (_isHeld) {
+      this.position.value = position.inSeconds;
+      return;
+    }
     try {
       if (usingSystemPlayer.value) {
         await _systemPlayer!.seek(position);
@@ -2073,6 +2173,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       await seekTo(Duration.zero);
     }
 
+    _pendingStart?.play = true;
+    if (_isHeld) {
+      _onHeldStatus(.playing);
+      return;
+    }
+
     if (usingSystemPlayer.value) {
       await _systemPlayer!.play();
     } else {
@@ -2084,14 +2190,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     playerStatus = .playing;
   }
 
+  Future<void>? _pauseEngine() => usingSystemPlayer.value
+      ? _systemPlayer!.pause()
+      : _videoPlayerController?.pause();
+
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
-    if (usingSystemPlayer.value) {
-      await _systemPlayer!.pause();
+    _pendingStart?.play = false;
+    if (_isHeld) {
+      _onHeldStatus(.paused);
     } else {
-      await _videoPlayerController?.pause();
+      await _pauseEngine();
+      playerStatus = _stoppedStatus;
     }
-    playerStatus = .paused;
 
     // 主动暂停时让出音频焦点
     if (!isInterrupt) {
@@ -2242,14 +2353,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   bool get isCompleted =>
-      (usingSystemPlayer.value
-          ? playerStatus.isCompleted
-          : videoPlayerController!.state.completed) ||
-      durationInMilliseconds - positionInMilliseconds <= 50;
+      _pendingStart == null &&
+      ((usingSystemPlayer.value
+              ? playerStatus.isCompleted
+              : videoPlayerController!.state.completed) ||
+          durationInMilliseconds - positionInMilliseconds <= 50);
 
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
-    if (!isLive && isCompleted) {
+    if (_isHeld) {
+      await (_pendingStart!.play ? pause() : play(hideControls: false));
+    } else if (!isLive && isCompleted) {
       await seekTo(Duration.zero);
       await play(hideControls: false);
     } else if (_enginePlaying) {
@@ -2584,6 +2698,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _stopWakeLockTimer();
     _stallTimer?.cancel();
     _onSourceExpired = null;
+    _setPendingStart(null);
     WakelockPlus.disable();
     if (kDebugMode) {
       debugPrint('dispose player');

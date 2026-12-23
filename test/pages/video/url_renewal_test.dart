@@ -10,6 +10,8 @@ import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/models/source_renewer.dart';
 import 'package:PiliPlus/utils/elapsed_time.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -192,7 +194,7 @@ void main() {
     await pumpEventQueue();
     expect(server.requests, 2);
     expect(playing(), url(64, 'hev1.1.6', 1));
-    expect(page.onSourceExpired(position: .zero, resume: true), isNull);
+    expect(page.onSourceExpired(SourceStart(play: true)), isNull);
     start(page.playerInit);
     await pumpEventQueue();
     expect(server.requests, 2);
@@ -201,17 +203,105 @@ void main() {
   test('放不出来时，过期的从原来的位置重新打开', () async {
     const position = Duration(hours: 2);
     // 没过期的报错照旧
-    expect(page.onSourceExpired(position: position, resume: true), isNull);
+    expect(
+      page.onSourceExpired(SourceStart(play: true, position: position)),
+      isNull,
+    );
 
     // 不知道拿到多久的地址看 deadline
     page
       ..debugUrlAge = null
       ..videoUrl = 'https://a/v.m4s?deadline=${_now() - 60}&sign=1';
-    start(() => page.onSourceExpired(position: position, resume: true));
+    start(
+      () => page.onSourceExpired(SourceStart(play: true, position: position)),
+    );
     await pumpEventQueue();
     expect(server.requests, 2);
     expect(playing(), url(64, 'hev1.1.6', 2));
     expect(page.defaultST, position);
+  });
+
+  group('等新地址时，用户的操作照样算数', () {
+    const later = Duration(minutes: 90);
+    late Completer<void> hold;
+    setUp(() {
+      expire();
+      // As after it was opened.
+      page
+        ..defaultST = null
+        ..playedTime = const Duration(hours: 1);
+      hold = server.hold = Completer<void>();
+    });
+
+    PlPlayerController player() => page.plPlayerController;
+
+    Future<void> answer() async {
+      expect(playing(), endsWith('n=1'));
+      hold.complete();
+      await pumpEventQueue();
+      expect(server.requests, 2);
+      expect(playing(), endsWith('n=2'));
+    }
+
+    test('打开播放器前：拖动、暂停', () async {
+      start(() => page.playerInit(autoplay: true));
+      await pumpEventQueue();
+      expect(player().playerStatus.isPlaying, isTrue);
+      expect(player().currentPosition, const Duration(hours: 1));
+      await player().seekTo(later);
+      await player().pause();
+      await answer();
+      expect(player().debugAutoPlay, isFalse);
+      expect(player().resumePosition, later);
+      expect(page.playedTime, later, reason: '离开再回来时');
+    });
+
+    test('打开播放器前：播放', () async {
+      start(() => page.playerInit(autoplay: false));
+      await pumpEventQueue();
+      await player().onDoubleTapCenter();
+      await answer();
+      expect(player().debugAutoPlay, isTrue);
+      expect(player().resumePosition, const Duration(hours: 1));
+    });
+
+    test('打开播放器前：换画质', () async {
+      start(() => page.playerInit(autoplay: false));
+      await pumpEventQueue();
+      await player().seekTo(later);
+      page.currentVideoQa.value = VideoQuality.high1080;
+      start(page.updatePlayer);
+      await answer();
+      expect(playing(), startsWith('80-'));
+      expect(player().debugAutoPlay, isTrue);
+      expect(player().resumePosition, later);
+    });
+
+    test('放不出来时：拖动、暂停', () async {
+      final how = SourceStart(play: true, position: Duration.zero);
+      start(() => page.onSourceExpired(how));
+      how
+        ..play = false
+        ..position = later;
+      await answer();
+      expect(player().debugAutoPlay, isFalse);
+      expect(player().resumePosition, later);
+    });
+
+    test('页面关了，播放器不再等', () async {
+      start(() => page.playerInit(autoplay: true));
+      await pumpEventQueue();
+      PlPlayerController.setPlayCallBack(
+        null,
+        playOwner: (tag: 'other', type: Object),
+      );
+      hold.complete();
+      await pumpEventQueue();
+      expect(playing(), endsWith('n=1'));
+      expect(player().playerStatus.isPlaying, isFalse);
+      expect(player().refreshPlayer(), isNull);
+      PlPlayerController.setPlayCallBack(null);
+    });
   });
 
   test('画质没有了就换成最接近的', () async {
@@ -228,7 +318,7 @@ void main() {
     expire();
     final hold = server.hold = Completer<void>();
     start(page.playerInit);
-    final renewing = page.onSourceExpired(position: .zero, resume: true);
+    final renewing = page.onSourceExpired(SourceStart(play: true));
     expect(await renewing, isTrue, reason: '正在换');
 
     server.hold = null;

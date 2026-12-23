@@ -53,6 +53,7 @@ import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/mpv_plan.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/models/source_renewer.dart';
 import 'package:PiliPlus/plugin/pl_player/subtitle_cues.dart';
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
@@ -1054,7 +1055,7 @@ class VideoDetailController extends GetxController
     final currentVideoQa = this.currentVideoQa.value;
     if (currentVideoQa == null) return;
     _autoPlay.value = true;
-    playedTime = plPlayerController.currentPosition;
+    playedTime = plPlayerController.resumePosition;
     plPlayerController
       ..isBuffering.value = false
       ..buffered.value = 0;
@@ -1102,26 +1103,53 @@ class VideoDetailController extends GetxController
     return owner == null || owner.tag == heroTag;
   }
 
+  /// [start]: how to open the video, as the player asked for new URLs. It goes
+  /// before the other arguments.
   Future<void> playerInit({
     bool? autoplay,
     bool autoFullScreenFlag = false,
+    SourceStart? start,
   }) async {
-    if (!_ownsPlayer || (!isFileSource && videoUrl == null)) return;
-    // Read before waiting: the player may still have another page's video,
-    // whose position this page then gets.
+    bool canInit() =>
+        _ownsPlayer &&
+        (isFileSource || videoUrl != null) &&
+        // Otherwise something newer sets up the player itself.
+        !(start?.cancelled ?? false);
+    if (!canInit()) return;
     Duration? seek = defaultST ?? playedTime;
     if (_renewing != null && !isQuerying || _shouldRenewUrls(failed: false)) {
       final request = _urlRequest;
+      // The player may still have another page's video, which must neither play
+      // nor give this page its position while waiting.
+      final held = start = plPlayerController.holdSource(
+        play: autoplay ?? _autoPlay.value,
+        position: seek,
+        duration: data.timeLength == null
+            ? null
+            : Duration(milliseconds: data.timeLength!),
+      );
       // Without new URLs, the player reports the old ones as failed.
       await _renewUrls();
-      // A newer request sets up the player itself.
-      if (request != _urlRequest || !_ownsPlayer) return;
+      if (request != _urlRequest || !canInit()) {
+        plPlayerController.releaseSource(held);
+        return;
+      }
     }
     _restoreProfile5Chosen();
+    final systemSource = await _systemPlayerSource();
+    if (!canInit()) {
+      if (start != null) plPlayerController.releaseSource(start);
+      return;
+    }
+    if (start != null) {
+      // The user may have paused, played, sought or left meanwhile.
+      autoplay = start.play;
+      seek = defaultST = start.position;
+      // Where coming back to this page goes on.
+      if (playedTime != null) playedTime = seek;
+    }
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
-    final systemSource = await _systemPlayerSource();
-    if (!_ownsPlayer) return;
     final DataSource source = isFileSource
         ? FileSource(
             dir: entry.entryDirPath,
@@ -1357,26 +1385,22 @@ class VideoDetailController extends GetxController
 
   /// 播放器放不出来时来问要不要换地址，见 [SourceRenewer]
   @visibleForTesting
-  Future<bool>? onSourceExpired({
-    required Duration position,
-    required bool resume,
-  }) {
+  Future<bool>? onSourceExpired(SourceStart start) {
     if (!_ownsPlayer) return null;
     // [playerInit] 正在换，换好后会重新打开
     if (_renewing != null) return Future.value(true);
     if (!_shouldRenewUrls(failed: true)) return null;
     SmartDialog.showToast('播放地址已过期，正在重新获取');
-    return _renewSource(position, resume);
+    return _renewSource(start);
   }
 
-  Future<bool> _renewSource(Duration position, bool resume) async {
+  Future<bool> _renewSource(SourceStart start) async {
     final request = _urlRequest;
     final renewed = await _renewUrls();
     // 换集、重载或别的页面会自己打开新的视频
-    if (request != _urlRequest || !_ownsPlayer) return true;
+    if (request != _urlRequest || !_ownsPlayer || start.cancelled) return true;
     if (!renewed) return false;
-    defaultST = position;
-    await playerInit(autoplay: resume);
+    await playerInit(start: start);
     return true;
   }
 

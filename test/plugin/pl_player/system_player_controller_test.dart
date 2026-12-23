@@ -6,6 +6,8 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/mpv_plan.dart';
+import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/models/source_renewer.dart';
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/system_player_video.dart';
 import 'package:PiliPlus/services/audio_session.dart';
@@ -63,6 +65,17 @@ void main() {
 
   Future<void> emit(String type, bool value) {
     sink.success({'id': player.id, 'type': type, 'value': value});
+    return pumpEventQueue();
+  }
+
+  Future<void> emitPosition(Duration position) {
+    final ms = position.inMilliseconds;
+    sink.success({
+      'id': player.id,
+      'type': 'position',
+      'ms': ms,
+      'bufferedMs': ms,
+    });
     return pumpEventQueue();
   }
 
@@ -153,6 +166,15 @@ void main() {
       expect(controller.systemPlayer, player);
     });
 
+    test('keeps its place when it did not open', () async {
+      await emitPosition(const Duration(minutes: 20));
+      await controller.refreshPlayer();
+      await emitPosition(Duration.zero);
+      calls.clear();
+      await controller.refreshPlayer();
+      expect((calls.first.arguments as Map)['startMs'], 1200000);
+    });
+
     test('moves to mpv instead of playing an item that failed', () async {
       onLoad = () async => 'CoreMedia -12927';
       unawaited(controller.refreshPlayer());
@@ -167,10 +189,70 @@ void main() {
     });
   });
 
+  group('holdSource', () {
+    const hour = Duration(hours: 1);
+
+    test('remembers what the user does, and plays nothing', () async {
+      final status = <PlayerStatus>[];
+      final positions = <Duration>[];
+      await emit('playing', true);
+      controller
+        ..addStatusLister(status.add)
+        ..addPositionListener(positions.add);
+      final start = controller.holdSource(play: false, position: hour);
+      expect(methods(), ['pause']);
+      expect(controller.currentPosition, hour);
+
+      // The older video's.
+      await emit('playing', false);
+      await emitPosition(const Duration(minutes: 1));
+      expect(status, isEmpty);
+      expect(positions, isEmpty);
+      expect(controller.currentPosition, hour);
+
+      calls.clear();
+      expect(controller.isCompleted, isFalse);
+      await controller.onDoubleTapCenter();
+      expect((start.play, start.position), (true, hour));
+      expect(controller.playerStatus.isPlaying, isTrue);
+      await controller.onDoubleTapCenter();
+      expect(start.play, isFalse);
+      expect(status, [PlayerStatus.playing, PlayerStatus.paused]);
+      await controller.seekTo(hour * 2);
+      expect(start.position, hour * 2);
+      expect(controller.refreshPlayer(), isNull);
+      expect(calls, isEmpty);
+    });
+
+    test('ends with a newer one or when released', () async {
+      final first = controller.holdSource(play: true, position: hour);
+      final second = controller.holdSource(play: true, position: hour);
+      expect(first.cancelled, isTrue);
+      controller.releaseSource(first);
+      expect(second.cancelled, isFalse);
+      expect(controller.dataStatus.value, DataStatus.loading);
+
+      controller.releaseSource(second);
+      expect(controller.playerStatus.isPlaying, isFalse);
+      expect(controller.dataStatus.value, isNot(DataStatus.loading));
+      calls.clear();
+      await controller.play();
+      expect(methods(), ['play']);
+    });
+
+    test('a pause just before does not count for it', () async {
+      final pausing = controller.pause();
+      final start = controller.holdSource(play: true);
+      await pausing;
+      expect(start.play, isTrue);
+      expect(controller.playerStatus.isPlaying, isTrue);
+    });
+  });
+
   group('expired URLs', () {
     /// How the page was asked for new ones, and what it answers.
     final asked = <(Duration, bool)>[];
-    late Future<bool>? Function() renew;
+    late Future<bool>? Function(SourceStart start) renew;
 
     void use({SystemPlayer? system}) {
       plans = 0;
@@ -181,9 +263,9 @@ void main() {
           plans++;
           return Completer<MpvPlan?>().future;
         },
-        onSourceExpired: ({required position, required resume}) {
-          asked.add((position, resume));
-          return renew();
+        onSourceExpired: (start) {
+          asked.add((start.position!, start.play));
+          return renew(start);
         },
       );
     }
@@ -200,15 +282,9 @@ void main() {
 
     test('are replaced instead of moving to mpv', () async {
       final renewed = Completer<bool>();
-      renew = () => renewed.future;
+      renew = (_) => renewed.future;
       await emit('playing', true);
-      sink.success({
-        'id': player.id,
-        'type': 'position',
-        'ms': 7200000,
-        'bufferedMs': 7200000,
-      });
-      await pumpEventQueue();
+      await emitPosition(const Duration(hours: 2));
       // The error stops it first.
       await emit('playing', false);
       await fail();
@@ -227,7 +303,7 @@ void main() {
     });
 
     test('that cannot be replaced fail as before', () async {
-      renew = () async => false;
+      renew = (_) async => false;
       await fail();
       expect(asked, [(Duration.zero, false)]);
       expect(plans, 1);
@@ -235,30 +311,111 @@ void main() {
     });
 
     test('are not the reason: mpv takes over', () async {
-      renew = () => null;
+      renew = (_) => null;
       await fail();
       expect(asked, hasLength(1));
       expect(plans, 1);
     });
 
     test('are replaced on a tap on the loading icon', () async {
-      renew = () async => true;
+      renew = (_) async => true;
       await controller.seekTo(const Duration(minutes: 3));
       calls.clear();
       await controller.refreshPlayer();
       expect(asked, [(const Duration(minutes: 3), true)]);
       expect(calls, isEmpty);
 
-      renew = () async => false;
+      renew = (_) async => false;
       await controller.refreshPlayer();
       expect(methods(), ['load', 'play']);
       expect((calls.first.arguments as Map)['startMs'], 180000);
     });
 
+    test('open as the user wants by then', () async {
+      final renewed = Completer<bool>();
+      late SourceStart start;
+      renew = (s) {
+        start = s;
+        return renewed.future;
+      };
+      await emit('playing', true);
+      await emitPosition(const Duration(minutes: 20));
+      await emit('playing', false);
+      await fail();
+      // The failure stopped it, not the user: it will play, so leaving the
+      // page or a phone call must pause it.
+      expect(controller.playerStatus.isPlaying, isTrue);
+      expect((start.play, start.position), (true, const Duration(minutes: 20)));
+
+      await controller.pause();
+      expect(controller.playerStatus.isPlaying, isFalse);
+      expect(start.play, isFalse);
+      await controller.play();
+      expect(start.play, isTrue);
+      await controller.seekTo(const Duration(minutes: 90));
+      await controller.pause();
+      expect(start.position, const Duration(minutes: 90));
+
+      renewed.complete(true);
+      await pumpEventQueue();
+      expect(plans, 0);
+    });
+
+    test('that cannot be replaced: still as the user wants', () async {
+      final renewed = Completer<bool>();
+      renew = (_) => renewed.future;
+      unawaited(controller.refreshPlayer());
+      await controller.seekTo(const Duration(minutes: 90));
+      await controller.pause();
+      calls.clear();
+      renewed.complete(false);
+      await pumpEventQueue();
+      expect(methods(), ['load']);
+      expect((calls.first.arguments as Map)['startMs'], 5400000);
+    });
+
+    test('go on where it plays by itself meanwhile', () async {
+      final renewed = Completer<bool>();
+      late SourceStart start;
+      renew = (s) {
+        start = s;
+        return renewed.future;
+      };
+      await emit('playing', true);
+      await emit('buffering', false);
+      await emitPosition(const Duration(seconds: 100));
+      unawaited(controller.refreshPlayer());
+      await emitPosition(const Duration(seconds: 101));
+      expect(start.position, const Duration(seconds: 101));
+      // mpv jumps to the last frame when it runs out of data.
+      await emitPosition(const Duration(seconds: 900));
+      expect(start.position, const Duration(seconds: 101));
+      renewed.complete(true);
+    });
+
+    test('mpv does not take missing data for the end', () async {
+      final status = <PlayerStatus>[];
+      controller
+        ..addStatusLister(status.add)
+        ..updateDuration(const Duration(hours: 1));
+      final renewed = Completer<bool>();
+      renew = (_) => renewed.future;
+      unawaited(controller.refreshPlayer());
+      controller.onMpvCompleted();
+      expect(asked, hasLength(1));
+      renewed.complete(true);
+      await pumpEventQueue();
+      expect(status, isNot(contains(PlayerStatus.completed)));
+
+      renew = (_) => null;
+      controller.onMpvCompleted();
+      expect(status, contains(PlayerStatus.completed));
+    });
+
     testWidgets('are noticed when it only keeps loading', (tester) async {
       // Listens in this zone, whose timers the test controls.
       final player = (await tester.runAsync(SystemPlayer.create))!;
-      renew = () => null;
+      renew = (_) => null;
       use(system: player);
       Future<void> buffering(bool value) => tester.runAsync(() {
         sink.success({'id': player.id, 'type': 'buffering', 'value': value});

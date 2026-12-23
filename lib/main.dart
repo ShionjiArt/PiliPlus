@@ -349,11 +349,15 @@ class MyApp extends StatelessWidget {
     final mediaQuery = MediaQuery.of(context);
     final textScaler = TextScaler.linear(Pref.defaultTextScale);
     if (Platform.isIOS) {
-      if (tmpPadding == null) {
-        // 放在下面的 MediaQuery 之内，以覆盖它的内边距
-        child = NativeSafeArea(scale: uiScale, child: child!);
-      }
-      child = TopBarRegionScope(child: NativeBackScope(child: child!));
+      // 放在下面的 MediaQuery 之内，以覆盖它的内边距。tmpPadding 不为空时
+      // （打开大图的一两帧）用它，不覆盖；但这一层始终要有，否则组件结构变了，
+      // 整个导航和弹窗层会被重建
+      child = NativeSafeArea(
+        scale: uiScale,
+        overridePadding: tmpPadding == null,
+        child: child!,
+      );
+      child = TopBarRegionScope(child: NativeBackScope(child: child));
     }
     if (uiScale != 1.0) {
       child = MediaQuery(

@@ -528,9 +528,18 @@ class _SheetRoute<T> extends ModalBottomSheetRoute<T> {
 
 /// 用原生层转发的安全区覆盖 [MediaQuery] 的内边距
 class NativeSafeArea extends StatelessWidget {
-  const NativeSafeArea({super.key, required this.scale, required this.child});
+  const NativeSafeArea({
+    super.key,
+    required this.scale,
+    this.overridePadding = true,
+    required this.child,
+  });
 
   final double scale;
+
+  /// 为 false 时内边距保持外层给的值，组件结构不变
+  final bool overridePadding;
+
   final Widget child;
 
   @override
@@ -542,12 +551,17 @@ class NativeSafeArea extends StatelessWidget {
         final mediaQuery = MediaQuery.of(context);
         final viewPadding = insets / scale;
         return MediaQuery(
-          data: mediaQuery.copyWith(
-            viewPadding: viewPadding,
-            padding: viewPadding.copyWith(
-              bottom: max(0, viewPadding.bottom - mediaQuery.viewInsets.bottom),
-            ),
-          ),
+          data: overridePadding
+              ? mediaQuery.copyWith(
+                  viewPadding: viewPadding,
+                  padding: viewPadding.copyWith(
+                    bottom: max(
+                      0,
+                      viewPadding.bottom - mediaQuery.viewInsets.bottom,
+                    ),
+                  ),
+                )
+              : mediaQuery,
           // 竖状态栏（右侧安全区 ≥72，和 SceneDelegate 的判断一致；普通
           // iPhone 横屏时的刘海不到 72）的位置，供左右滑动的页面延伸到它下面
           child: RailViewportScope(

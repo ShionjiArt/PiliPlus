@@ -7,6 +7,7 @@ import 'package:PiliPlus/pages/pgc_review/child/view.dart';
 import 'package:PiliPlus/pages/pgc_review/post/view.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
+import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -120,9 +121,8 @@ class _PgcReviewPageState extends State<PgcReviewPage>
                   child: const Text('写短评', style: TextStyle(fontSize: 14)),
                   onPressed: () {
                     Get.back();
-                    showModalBottomSheet(
+                    IOSNativeTabBar.showSheet(
                       context: context,
-                      useSafeArea: true,
                       isScrollControlled: true,
                       builder: (context) {
                         return PgcReviewPostPanel(

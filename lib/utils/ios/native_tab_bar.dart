@@ -168,8 +168,9 @@ abstract final class IOSNativeTabBar {
   /// 存在（摄像头在其中），页面内容可以忽略它铺满
   static final verticalBarHidden = ValueNotifier(false);
 
-  /// 底部弹窗的 `useSafeArea`。竖状态栏隐藏时（视频页）弹窗和页面内容一样
-  /// 铺满竖状态栏的位置，不再按它的安全区在一侧留出空白
+  /// 底部弹窗是否让开安全区。竖状态栏隐藏时（视频页）弹窗和页面内容一样
+  /// 铺满竖状态栏的位置，不再按它的安全区在一侧留出空白。只是这一刻的值，
+  /// 开合时会变；要跟着变的弹窗用 [showSheet]
   static bool get sheetUseSafeArea => !verticalBarHidden.value;
 
   /// 去掉 [child] 看到的左右安全区。
@@ -199,21 +200,59 @@ abstract final class IOSNativeTabBar {
     child: child,
   );
 
-  /// [showModalBottomSheet]，`useSafeArea` 用 [sheetUseSafeArea]，弹窗内容看到的
-  /// 左右安全区和弹窗自己让开的一致（见 [removeSideInsets]）
+  /// [showModalBottomSheet]，默认值都一样，只是让开安全区与否跟着
+  /// [sheetUseSafeArea] 变（见 [_SheetRoute]），弹窗内容看到的左右安全区和弹窗
+  /// 自己让开的一致（见 [removeSideInsets]）
   static Future<T?> showSheet<T>({
     required BuildContext context,
     required WidgetBuilder builder,
     bool isScrollControlled = false,
     bool enableDrag = true,
     BoxConstraints? constraints,
-  }) => showModalBottomSheet<T>(
-    context: context,
-    useSafeArea: sheetUseSafeArea,
-    isScrollControlled: isScrollControlled,
-    enableDrag: enableDrag,
-    constraints: constraints,
-    builder: (context) => removeSideInsets(context, Builder(builder: builder)),
+  }) {
+    final navigator = Navigator.of(context);
+    final localizations = MaterialLocalizations.of(context);
+    final theme = Theme.of(context);
+    return navigator.push(
+      _SheetRoute<T>(
+        builder: (context) =>
+            removeSideInsets(context, Builder(builder: builder)),
+        capturedThemes: InheritedTheme.capture(
+          from: context,
+          to: navigator.context,
+        ),
+        isScrollControlled: isScrollControlled,
+        barrierLabel: localizations.scrimLabel,
+        barrierOnTapHint: localizations.scrimOnTapHint(
+          localizations.bottomSheetLabel,
+        ),
+        constraints: constraints,
+        modalBarrierColor:
+            theme.bottomSheetTheme.modalBarrierColor ??
+            (theme.useMaterial3
+                ? theme.colorScheme.scrim.withValues(alpha: 0.32)
+                : Colors.black54),
+        enableDrag: enableDrag,
+      ),
+    );
+  }
+
+  /// [_SheetRoute] 的安全区。竖状态栏显示时和 `useSafeArea: true` 一样让开
+  /// 上、左、右，隐藏时和 `useSafeArea: false` 一样铺满；只改参数，不改组件
+  /// 结构，弹窗内容不会重建
+  static Widget _sheetSafeArea(Widget sheet) => ValueListenableBuilder<bool>(
+    valueListenable: verticalBarHidden,
+    builder: (context, _, sheet) {
+      final avoid = sheetUseSafeArea;
+      return SafeArea(
+        top: avoid,
+        left: avoid,
+        right: avoid,
+        bottom: false,
+        child: sheet!,
+      );
+    },
+    child: sheet,
   );
 
   /// 对话框的安全区，替换 [DialogRoute] 默认的 [SafeArea]（见
@@ -438,6 +477,35 @@ abstract final class IOSNativeTabBar {
         },
       );
     },
+  );
+}
+
+/// [IOSNativeTabBar.showSheet] 的路由。`useSafeArea` 是构造参数，打开之后不会
+/// 变；而弹窗开着时开合，视频页的竖状态栏会在“没有”和“隐藏”之间切换，所以在
+/// 外面自己留安全区
+class _SheetRoute<T> extends ModalBottomSheetRoute<T> {
+  _SheetRoute({
+    required super.builder,
+    required super.capturedThemes,
+    required super.isScrollControlled,
+    required super.barrierLabel,
+    required super.barrierOnTapHint,
+    required super.constraints,
+    required super.modalBarrierColor,
+    required super.enableDrag,
+  });
+
+  // 先分屏（安卓折叠屏的铰链）再让开安全区，和 [ModalBottomSheetRoute] 的顺序
+  // 一样；里面那层分屏随之不再起作用
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => DisplayFeatureSubScreen(
+    child: IOSNativeTabBar._sheetSafeArea(
+      super.buildPage(context, animation, secondaryAnimation),
+    ),
   );
 }
 

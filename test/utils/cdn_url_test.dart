@@ -70,6 +70,21 @@ void main() {
     );
   });
 
+  test('a PCDN address loses its port when moved to a mirror', () {
+    const pcdn =
+        'http://xy1x2x3x4xy.mcdn.bilivideo.cn:8082/upgcxcode/01/video.m4s?os=mcdn&upsig=a%2Bb';
+    expect(
+      VideoUtils.getCdnUrl([pcdn], defaultCDNService: CDNService.backupUrl),
+      'https://${CDNService.ali.host}/upgcxcode/01/video.m4s?os=mcdn&upsig=a%2Bb',
+    );
+    const node = 'cn-sh-ct-01-01.bilivideo.com';
+    VideoUtils.customCDNUrl = node;
+    expect(
+      VideoUtils.getCdnUrl([pcdn]),
+      'https://$node/upgcxcode/01/video.m4s?os=mcdn&upsig=a%2Bb',
+    );
+  });
+
   test('Akamai hostname must match exactly', () {
     const lookalike =
         'https://upos-hz-mirrorakam.akamaized.net.example.com/video.m4s';

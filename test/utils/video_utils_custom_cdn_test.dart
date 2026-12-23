@@ -485,7 +485,7 @@ void main() {
       [_mcdnTf, _bcache],
     ];
 
-    test('URLs are byte-identical to the pre-PR logic', () {
+    test('URLs are the same as the pre-PR logic, except the PCDN port', () {
       var checked = 0;
       for (final service in CDNService.values) {
         for (final disableAudio in [false, true]) {
@@ -598,6 +598,11 @@ String _legacyGetCdnUrl(
       : Uri.parse(
               mcdnUpgcxcode,
             )
-            .replace(host: defaultCDNService.host ?? CDNService.ali.host)
+            // 旧逻辑只换域名、留着 PCDN 的端口，镜像站连不上，已修
+            .replace(
+              scheme: 'https',
+              host: defaultCDNService.host ?? CDNService.ali.host,
+              port: 443,
+            )
             .toString();
 }

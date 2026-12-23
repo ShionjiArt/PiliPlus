@@ -444,12 +444,13 @@ abstract final class VideoUtils {
     if (mcdnUpgcxcode != null) {
       final uri = Uri.parse(mcdnUpgcxcode);
       if (host == null) {
-        return uri
-            .replace(host: defaultCDNService.host ?? CDNService.ali.host)
-            .toString();
+        return _moveToMirror(
+          uri,
+          defaultCDNService.host ?? CDNService.ali.host!,
+        );
       }
       if (_isReplaceableMediaHost(uri.host)) {
-        return uri.replace(host: host).toString();
+        return _moveToMirror(uri, host);
       }
       if (akamaiSigned == null) {
         // 节点用不上（IP、mcdn 等地址）：按没设节点时的规则选，不能把别家签名的
@@ -474,6 +475,10 @@ abstract final class VideoUtils {
             queryParameters: {'url': mcdnTf},
           ).toString();
   }
+
+  /// PCDN 地址常带 4483、8082 这类端口，镜像站上没有，只换域名会一直连不上
+  static String _moveToMirror(Uri uri, String host) =>
+      uri.replace(scheme: 'https', host: host, port: 443).toString();
 
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {
     final urlInfo = e.urlInfo.getOrFirst(index);

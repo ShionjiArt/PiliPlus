@@ -25,8 +25,10 @@ import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/utils/update.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nativeapi/nativeapi.dart' as nativeapi;
@@ -149,7 +151,7 @@ class _MainAppState extends PopScopeState<MainApp>
   /// 把系统标签栏已经改掉的选中改回来
   void _onSelectNativeTab(int index) {
     if (!mounted) return;
-    if (_isCurrentRoute) {
+    if (_isCurrentRoute && !SmartDialog.checkExist(tag: Update.dialogTag)) {
       _mainController.setIndex(index);
     } else {
       IOSNativeTabBar.setSelected(_mainController.selectedIndex.value);

@@ -17,6 +17,9 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
 abstract final class Update {
+  /// 「发现新版本」对话框的标记。它不是路由，要靠标记才知道是否开着
+  static const dialogTag = 'update';
+
   // 检查更新
   static Future<void> checkUpdate([bool isAuto = true]) async {
     if (kDebugMode) return;
@@ -54,6 +57,7 @@ abstract final class Update {
         }
       } else {
         SmartDialog.show(
+          tag: dialogTag,
           animationType: SmartAnimationType.centerFade_otherSlide,
           builder: (context) => buildDialog(context, data, isAuto: isAuto),
         );

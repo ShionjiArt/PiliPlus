@@ -10,13 +10,17 @@ void main() {
 
   late VideoTabSelection selection;
   late int index;
+  late DateTime now;
+
+  void wait(Duration duration) => now = now.add(duration);
 
   /// 和 buildTabBar 一样：返回 null 时沿用原来的 TabController
   int show(List<String> tabs, {bool isFullScreen = false}) => index =
       selection.update(tabs, index: index, isFullScreen: isFullScreen) ?? index;
 
   void open({bool preferComment = false}) {
-    selection = VideoTabSelection(preferComment: preferComment);
+    now = DateTime(2026);
+    selection = VideoTabSelection(preferComment: preferComment, now: () => now);
     // VideoDetailController.onInit 里写死的初始序号
     index = preferComment ? 1 : 0;
   }
@@ -102,9 +106,58 @@ void main() {
       open();
       show(portrait);
       expect(show(landscape, isFullScreen: true), 0);
-      // 先退出全屏再转回竖屏
+      // 先退出全屏，隔几帧才转回竖屏
       show(landscape);
+      wait(const Duration(milliseconds: 500));
+      show(landscape);
+      wait(const Duration(milliseconds: 500));
       expect(show(portrait), 0);
+    });
+
+    test('keeps the comments seen for a while after leaving fullscreen', () {
+      open();
+      show(portrait);
+      // 全屏中展开成横屏，看多久都不算看到了标签
+      show(landscape, isFullScreen: true);
+      wait(const Duration(minutes: 10));
+      // 退出全屏，右栏是「评论」，看一会儿再合上
+      expect(show(landscape), 0);
+      wait(const Duration(seconds: 5));
+      expect(show(portrait), 1);
+    });
+
+    test('time in fullscreen does not count', () {
+      open();
+      show(portrait);
+      show(landscape, isFullScreen: true);
+      show(landscape);
+      wait(const Duration(seconds: 1));
+      show(landscape, isFullScreen: true);
+      wait(const Duration(minutes: 10));
+      show(landscape);
+      wait(const Duration(seconds: 1));
+      expect(show(portrait), 0);
+    });
+
+    test('the comments seen before entering fullscreen again stay', () {
+      open();
+      show(portrait);
+      show(landscape, isFullScreen: true);
+      show(landscape);
+      wait(const Duration(seconds: 5));
+      show(landscape, isFullScreen: true);
+      expect(show(portrait, isFullScreen: true), 1);
+      expect(show(portrait), 1);
+    });
+
+    test('the intro seen for a while replaces the list', () {
+      open();
+      show(related);
+      index = 2;
+      expect(show(portrait, isFullScreen: true), 0);
+      show(portrait);
+      wait(const Duration(seconds: 5));
+      expect(show(related), 0);
     });
 
     test('keeps the intro when the tabs change in fullscreen', () {

@@ -65,6 +65,7 @@ class DownloadService extends GetxService {
   int _generation = 0;
 
   final _downloadLock = Lock();
+  final _entryJsonLock = Lock();
 
   final flagNotifier = SetNotifier();
   final waitDownloadQueue = RxList<BiliDownloadEntryInfo>();
@@ -307,8 +308,7 @@ class DownloadService extends GetxService {
   Future<void> _createDownload(BiliDownloadEntryInfo entry) async {
     final entryDir = await _getDownloadEntryDir(entry);
     final entryDirPath = entryDir.path;
-    final entryJsonFile = File(path.join(entryDirPath, PathUtils.entryName));
-    await entryJsonFile.writeAsString(jsonEncode(entry.toJson()));
+    await _writeEntryJson(entryDirPath, entry);
     entry
       ..pageDirPath = entryDir.parent.path
       ..entryDirPath = entryDirPath
@@ -879,12 +879,26 @@ class DownloadService extends GetxService {
     };
   }
 
+  /// 下载途中好几处会写同一个 entry.json，有的不等写完。两次写入重叠时内容会混在
+  /// 一起，文件就坏了，下次启动这个缓存会从列表里消失。所以排队写，并且先写临时
+  /// 文件再换上去，写到一半被杀也还留着原来那份
+  Future<void> _writeEntryJson(
+    String entryDirPath,
+    BiliDownloadEntryInfo entry,
+  ) => _entryJsonLock.synchronized(() async {
+    final entryPath = path.join(entryDirPath, PathUtils.entryName);
+    final tmpFile = File('$entryPath.tmp');
+    await tmpFile.writeAsString(jsonEncode(entry.toJson()));
+    await tmpFile.rename(entryPath);
+  });
+
+  @visibleForTesting
+  Future<void> updateEntryJson(BiliDownloadEntryInfo entry) =>
+      _updateBiliDownloadEntryJson(entry);
+
   Future<void> _updateBiliDownloadEntryJson(BiliDownloadEntryInfo entry) async {
-    final entryJsonFile = File(
-      path.join(entry.entryDirPath, PathUtils.entryName),
-    );
     try {
-      await entryJsonFile.writeAsString(jsonEncode(entry.toJson()));
+      await _writeEntryJson(entry.entryDirPath, entry);
     } on FileSystemException catch (e) {
       // 缓存目录被用户删掉时，不能让暂停、完成等后续步骤也跟着中断
       if (kDebugMode) debugPrint('update entry json: $e');

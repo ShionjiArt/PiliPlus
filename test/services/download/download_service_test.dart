@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/download/bili_download_media_file_info.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
@@ -66,14 +68,29 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
   final holdUrl = <int, Completer<void>>{};
   final holdFile = <int, Completer<void>>{};
 
+  /// 从自定义节点下载时会失败的文件
+  final badNode = <String>{};
+
+  /// 接口给的地址的域名
+  String host = 'upos-sz-mirrorcos.bilivideo.com';
+
   final requests = <String>[];
+
+  /// 从自定义节点下载的请求
+  final nodeRequests = <String>[];
+
+  /// 每次请求从第几个字节开始
+  final ranges = <Object?>[];
 
   @override
   late final Dio downloadDio = Dio()..httpClientAdapter = this;
 
-  static Type2File _file(String name) => Type2File(
+  Type2File _file(String name, bool applyCustomCDN) => Type2File(
     id: 80,
-    baseUrl: 'https://example.com/$name',
+    baseUrl: VideoUtils.getCdnUrl(
+      ['https://$host/upgcxcode/$name'],
+      applyCustomCDN: applyCustomCDN,
+    ),
     bandwidth: 100,
     codecid: 7,
     size: 0,
@@ -96,15 +113,18 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
 
   @override
   Future<BiliDownloadMediaInfo> getMediaInfo(
-    BiliDownloadEntryInfo entry,
-  ) async {
+    BiliDownloadEntryInfo entry, {
+    required bool applyCustomCDN,
+  }) async {
     final cid = entry.cid;
     fetched.add(cid);
     await holdUrl[cid]?.future;
     if (failUrl.contains(cid)) throw 'no url for $cid';
     return Type2(
-      video: [_file('video/$cid')],
-      audio: failAudio.contains(cid) ? [_file('audio/$cid')] : null,
+      video: [_file('video/$cid', applyCustomCDN)],
+      audio: failAudio.contains(cid) || badNode.contains('audio/$cid')
+          ? [_file('audio/$cid', applyCustomCDN)]
+          : null,
     );
   }
 
@@ -114,20 +134,37 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    final [type, id] = options.uri.pathSegments;
+    final [_, type, id] = options.uri.pathSegments;
     final cid = int.parse(id);
+    final onNode = options.uri.host == VideoUtils.activeCustomHost;
     requests.add('$type/$id');
-    if (type == 'audio' || failFile.contains(cid)) {
+    if (onNode) nodeRequests.add('$type/$id');
+    if ((type == 'audio' ? failAudio : failFile).contains(cid) ||
+        onNode && badNode.contains('$type/$id')) {
       return ResponseBody.fromString('', 403);
     }
-    if (holdFile[cid] case final hold?) {
-      await Future.any([hold.future, ?cancelFuture]);
+    if (type == 'video') {
+      if (holdFile[cid] case final hold?) {
+        await Future.any([hold.future, ?cancelFuture]);
+      }
+    }
+    final range = options.headers['range'] as String;
+    ranges.add(range);
+    final start = int.parse(range.substring('bytes='.length, range.length - 1));
+    if (start == 3) {
+      return ResponseBody.fromString(
+        '',
+        416,
+        headers: {
+          'content-range': ['bytes */3'],
+        },
+      );
     }
     return ResponseBody.fromBytes(
-      [1, 2, 3],
+      [1, 2, 3].sublist(start),
       206,
       headers: {
-        'content-range': ['bytes 0-2/3'],
+        'content-range': ['bytes $start-2/3'],
       },
     );
   }
@@ -175,6 +212,8 @@ void main() {
   });
 
   setUp(() {
+    VideoUtils.cdnService = CDNService.backupUrl;
+    VideoUtils.customCDNUrl = null;
     dir = Directory.systemTemp.createTempSync('download_service_test');
     downloadPath = '${dir.path}/new';
     legacyDownloadPath = null;
@@ -323,6 +362,119 @@ void main() {
       expect(service.fetched, [1]);
       expect(service.curDownload.value, isNull);
       expect(service.queue, {2: DownloadStatus.wait});
+    });
+  });
+
+  group('自定义节点下载失败', () {
+    const node = 'cn-sh-ct-01-01.bilivideo.com';
+    late _FakeService service;
+
+    setUp(() {
+      VideoUtils.customCDNUrl = node;
+      service = _FakeService();
+    });
+
+    tearDown(() => VideoUtils.customCDNUrl = null);
+
+    test('马上换回接口的地址续传，不算失败', () async {
+      service
+        ..addWaiting([1, 2, 3])
+        ..badNode.addAll(['video/1', 'video/2'])
+        ..queueDownload(service.entry(1));
+      final entry = service.entry(1);
+      File('${entry.entryDirPath}/80/video.m4s')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1]);
+      await service.settle();
+
+      // 前两个都从节点失败过，第三个仍会开始，而且还是先用节点
+      expect(service.completed, unorderedEquals([1, 2, 3]));
+      expect(service.fetched, [1, 1, 2, 2, 3]);
+      expect(service.nodeRequests, ['video/1', 'video/2', 'video/3']);
+      expect(service.ranges, ['bytes=1-', 'bytes=0-', 'bytes=0-']);
+      expect(
+        File('${entry.entryDirPath}/80/video.m4s').readAsBytesSync(),
+        [1, 2, 3],
+      );
+    });
+
+    test('只有音频失败时，等视频下完再重试', () async {
+      final hold = service.holdFile[1] = Completer();
+      service
+        ..addWaiting([1])
+        ..badNode.add('audio/1')
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.fetched, [1]);
+
+      hold.complete();
+      await service.settle();
+      expect(service.completed, [1]);
+      expect(service.fetched, [1, 1]);
+      expect(service.nodeRequests, unorderedEquals(['video/1', 'audio/1']));
+    });
+
+    test('换了地址还是失败才算失败，不会一直重试', () async {
+      service
+        ..addWaiting([1, 2])
+        ..failFile.add(1)
+        ..queueDownload(service.entry(1));
+      await service.settle();
+
+      expect(service.completed, [2]);
+      // 2 下完后按原来的规则再试一次 1，这次直接不用节点
+      expect(service.fetched, [1, 1, 2, 1]);
+      expect(service.nodeRequests, ['video/1', 'video/2']);
+      expect(service.queue, {1: DownloadStatus.failDownload});
+    });
+
+    test('接口的地址刚好就是这个节点时也只重试一次', () async {
+      VideoUtils.cdnService = CDNService.baseUrl;
+      addTearDown(() => VideoUtils.cdnService = CDNService.backupUrl);
+      service
+        ..host = node
+        ..addWaiting([1])
+        ..badNode.add('video/1')
+        ..queueDownload(service.entry(1));
+      await service.settle();
+
+      expect(service.fetched, [1, 1]);
+      expect(service.queue, {1: DownloadStatus.failDownload});
+    });
+
+    test('暂停不算节点失败，继续时仍用节点', () async {
+      final hold = service.holdFile[1] = Completer();
+      service
+        ..addWaiting([1])
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      await service.cancelDownload(isDelete: false, downloadNext: false);
+      await service.settle();
+      expect(service.queue, {1: DownloadStatus.pause});
+      expect(service.fetched, [1]);
+
+      hold.complete();
+      service.queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.completed, [1]);
+      expect(service.nodeRequests, ['video/1', 'video/1']);
+    });
+
+    test('换了别的节点后再试新节点', () async {
+      service
+        ..addWaiting([1])
+        ..failFile.add(1)
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.nodeRequests, ['video/1']);
+
+      VideoUtils.customCDNUrl = 'cn-bj-cm-01-01.bilivideo.com';
+      service
+        ..failFile.clear()
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.completed, [1]);
+      expect(service.nodeRequests, ['video/1', 'video/1']);
     });
   });
 

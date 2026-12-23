@@ -29,6 +29,7 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
 import 'package:dio/dio.dart' show Dio;
 import 'package:flutter/foundation.dart'
@@ -48,6 +49,13 @@ class DownloadService extends GetxService {
   /// 剩下的保持「等待中」，不要把整个队列都变成失败
   static const _maxFailuresInRow = 2;
   int _failuresInRow = 0;
+
+  /// 从自定义节点下载失败过的条目（cid → 那个节点），只在内存里。还在用同一个
+  /// 节点时，重新获取播放地址就不再用它，换回内置 CDN 选项的地址
+  final _failedNodes = <int, String>{};
+
+  /// 当前条目刚因为自定义节点失败，要换地址重试一次
+  bool _retryWithoutNode = false;
 
   /// 每次暂停、取消时加一。[_startDownload] 每个 await 之后和开始时比较，
   /// 变了说明准备期间被暂停或删除了，不再往下走，也不改状态
@@ -348,6 +356,7 @@ class DownloadService extends GetxService {
     await _audioDownloadManager?.cancel(isDelete: false);
     _downloadManager = null;
     _audioDownloadManager = null;
+    _retryWithoutNode = false;
     if (curDownload.value case final curEntry?) {
       if (curEntry.status.isDownloading) {
         curEntry.status = .pause;
@@ -635,13 +644,16 @@ class DownloadService extends GetxService {
   Dio? get downloadDio => null;
 
   @visibleForTesting
-  Future<BiliDownloadMediaInfo> getMediaInfo(BiliDownloadEntryInfo entry) =>
-      DownloadHttp.getVideoUrl(
-        entry: entry,
-        ep: entry.ep,
-        source: entry.source,
-        pageData: entry.pageData,
-      );
+  Future<BiliDownloadMediaInfo> getMediaInfo(
+    BiliDownloadEntryInfo entry, {
+    required bool applyCustomCDN,
+  }) => DownloadHttp.getVideoUrl(
+    entry: entry,
+    ep: entry.ep,
+    source: entry.source,
+    pageData: entry.pageData,
+    applyCustomCDN: applyCustomCDN,
+  );
 
   Future<void> _startDownload(BiliDownloadEntryInfo entry) async {
     final generation = _generation;
@@ -673,7 +685,12 @@ class DownloadService extends GetxService {
       final noVolumeBefore = entry.volume == null;
 
       final qaBefore = entry.preferedVideoQuality;
-      final mediaFileInfo = await getMediaInfo(entry);
+      final failedNode = _failedNodes[entry.cid];
+      final mediaFileInfo = await getMediaInfo(
+        entry,
+        applyCustomCDN:
+            failedNode == null || failedNode != VideoUtils.activeCustomHost,
+      );
       if (isStale()) return;
       if (qaBefore != entry.preferedVideoQuality) waitDownloadQueue.refresh();
 
@@ -757,9 +774,33 @@ class DownloadService extends GetxService {
       manager.status == DownloadStatus.failDownload &&
       !manager.isCancelled;
 
-  /// 当前条目下载失败（暂停和取消不算）：接着开始下一个等待中的
+  /// 下载失败时调用（暂停和取消不算）：用的是自定义节点就记下来。写文件失败
+  /// （例如存储空间满）和节点无关。已经记过的不再重试，否则接口给的地址刚好也是
+  /// 这个节点时会一直重试下去
+  void _noteNodeFailure(DownloadManager manager, Object error) {
+    final cid = _curCid;
+    final node = VideoUtils.activeCustomHost;
+    if (cid == null ||
+        node == null ||
+        error is FileSystemException ||
+        !VideoUtils.usesCustomCDN(manager.url) ||
+        _failedNodes[cid] == node) {
+      return;
+    }
+    _failedNodes[cid] = node;
+    _retryWithoutNode = true;
+  }
+
+  /// 当前条目下载失败（暂停和取消不算）：接着开始下一个等待中的。
+  /// 是自定义节点的问题时先换地址重试，不算失败
   void _onFailed(DownloadStatus status) {
     _updateCurStatus(status);
+    if (_retryWithoutNode) {
+      if (curDownload.value case final entry?) {
+        _queueDownload(entry);
+        return;
+      }
+    }
     if (++_failuresInRow >= _maxFailuresInRow) return;
     if (_firstWaiting case final entry?) {
       // 可能正在 _downloadLock 里，不能 await，否则会死锁
@@ -851,6 +892,7 @@ class DownloadService extends GetxService {
   void _onDone([Object? error]) {
     if (error != null) {
       if (_isFailed(_downloadManager)) {
+        _noteNodeFailure(_downloadManager!, error);
         _onFailed(DownloadStatus.failDownload);
       } else {
         _updateCurStatus(_downloadManager?.status ?? DownloadStatus.pause);
@@ -878,6 +920,10 @@ class DownloadService extends GetxService {
   }
 
   void _onAudioDone([Object? error]) {
+    // 视频还没下完时先记下来，等视频下完再重试
+    if (error != null && _isFailed(_audioDownloadManager)) {
+      _noteNodeFailure(_audioDownloadManager!, error);
+    }
     if (_downloadManager?.status == DownloadStatus.completed) {
       if (error == null) {
         _completeDownload();

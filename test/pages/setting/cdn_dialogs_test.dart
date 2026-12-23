@@ -215,6 +215,50 @@ void main() {
     expect(_decorationOf(tester).errorText, isNull);
   });
 
+  // 合上的 Duo 横屏与普通 iPhone 横屏
+  for (final size in const [Size(678, 466), Size(874, 402)]) {
+    for (final isLive in [false, true]) {
+      testWidgets('键盘弹出时${isLive ? '直播' : '点播'}的输入对话框不重叠 '
+          '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        await _setView(tester, size);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+        await tester.pumpWidget(_app(CdnInputDialog(isLive: isLive)));
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        // 说明文字最多三行时
+        await tester.enterText(find.byType(TextField), 'https://a.example/ b');
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final bottom = size.height - 200;
+        final confirm = tester.getRect(find.widgetWithText(TextButton, '确定'));
+        expect(confirm.bottom, lessThanOrEqualTo(bottom));
+        // 输入框、说明和按钮都在可滚动的区域里，画不到「确定」上
+        final scroll = tester.getRect(
+          find
+              .ancestor(
+                of: find.byType(TextField),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        );
+        expect(scroll.bottom, lessThanOrEqualTo(confirm.top));
+        // 正在输入的那一行看得见
+        final input = tester.getRect(find.byType(EditableText));
+        expect(input.top, greaterThanOrEqualTo(scroll.top));
+        expect(input.bottom, lessThanOrEqualTo(scroll.bottom));
+        if (isLive) {
+          await tester.ensureVisible(find.text('从节点列表选择'));
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(find.text('从节点列表选择')).bottom,
+            lessThanOrEqualTo(confirm.top),
+          );
+        }
+      });
+    }
+  }
+
   group('直播 CDN', () {
     const live = 'https://d1--cn-gotcha204.bilivideo.com';
     final results = <Object?>[];

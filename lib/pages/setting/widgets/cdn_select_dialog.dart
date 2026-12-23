@@ -689,6 +689,8 @@ class _CdnInputDialogState extends State<CdnInputDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      // 横屏弹出键盘后高度放不下全部内容
+      scrollable: true,
       title: Text(widget.isLive ? '直播 CDN 设置' : '手动输入节点'),
       constraints: const BoxConstraints.tightFor(width: 320),
       content: Column(

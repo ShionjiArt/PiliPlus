@@ -44,6 +44,27 @@ abstract final class IOSNativeTabBar {
   /// 保留的状态栏区域。其他时候为 null
   static final topBarRegion = ValueNotifier<TopBarRegion?>(null);
 
+  /// 原生层最近一次发来的 [topBarRegion]（原生 pt），和换算它时的界面缩放
+  static Object? _nativeTopBarRegion;
+  static double? _topBarRegionScale;
+
+  /// 收到原生层发来的 [topBarRegion]
+  @visibleForTesting
+  static void setTopBarRegion(Object? value) {
+    _nativeTopBarRegion = value;
+    _topBarRegionScale = Pref.uiScale;
+    topBarRegion.value = TopBarRegion.fromMap(value);
+  }
+
+  /// 界面缩放变成 [scale] 时重新换算 [topBarRegion]：原生层只在原生 pt 变化时
+  /// 才重发，改缩放不会触发。在 build 中调用，所以等这一帧结束再改
+  static void _syncTopBarRegionScale(double scale) {
+    if (_nativeTopBarRegion == null || scale == _topBarRegionScale) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => setTopBarRegion(_nativeTopBarRegion),
+    );
+  }
+
   /// 侧边安全区达到这个宽度（原生 pt）时就是竖状态栏，和 SceneDelegate 的
   /// 判断一致；普通 iPhone 横屏时灵动岛那一侧最多约 62pt
   static const double verticalBarMinInset = 72;
@@ -57,7 +78,7 @@ abstract final class IOSNativeTabBar {
         case 'safeArea':
           _setSafeArea(call.arguments);
         case 'topBarRegion':
-          topBarRegion.value = TopBarRegion.fromMap(call.arguments);
+          setTopBarRegion(call.arguments);
         case 'verticalBarHidden':
           verticalBarHidden.value = call.arguments as bool;
         case 'back':
@@ -82,9 +103,7 @@ abstract final class IOSNativeTabBar {
     });
     try {
       _setSafeArea(await _channel.invokeMethod('getSafeArea'));
-      topBarRegion.value = TopBarRegion.fromMap(
-        await _channel.invokeMethod('getTopBarRegion'),
-      );
+      setTopBarRegion(await _channel.invokeMethod('getTopBarRegion'));
       // 原生层在 Flutter 准备好之前可能已经发过通知
       backAvailable.value =
           await _channel.invokeMethod<bool>('getBackAvailable') ?? false;
@@ -546,6 +565,7 @@ class NativeSafeArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    IOSNativeTabBar._syncTopBarRegionScale(scale);
     return ValueListenableBuilder<EdgeInsets?>(
       valueListenable: IOSNativeTabBar.safeArea,
       builder: (context, insets, child) {

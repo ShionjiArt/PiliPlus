@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
+import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/pages/setting/widgets/cdn_node_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/cdn_select_dialog.dart';
 import 'package:PiliPlus/utils/cdn_node_store.dart';
@@ -10,6 +14,7 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,6 +25,8 @@ Widget _app(
   Brightness brightness = Brightness.light,
   void Function(Object?)? onResult,
 }) => MaterialApp(
+  // 确认对话框用 Get.back 关闭
+  navigatorKey: Get.key,
   theme: ThemeData(brightness: brightness),
   home: Scaffold(
     body: Builder(
@@ -57,6 +64,42 @@ Future<void> _openInput(WidgetTester tester) async {
   await tester.tap(find.text('手动输入'));
   await tester.pumpAndSettle();
 }
+
+/// 检查节点时的请求都由测试给出结果
+class _FakeAdapter implements HttpClientAdapter {
+  final hosts = <String>[];
+
+  /// 这些节点返回 403
+  final bad = <String>{};
+
+  /// 停住，等测试放行
+  Completer<void>? hold;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final host = options.uri.host;
+    hosts.add(host);
+    await hold?.future;
+    return bad.contains(host)
+        ? ResponseBody.fromString('<html>403 Forbidden</html>', 403)
+        : ResponseBody.fromBytes([1, 2, 3], 200);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+VideoItem _sample() => VideoItem(
+  id: 80,
+  baseUrl:
+      'https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1.m4s'
+      '?os=cosbv&deadline=9999999999',
+  quality: VideoQuality.values.first,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -367,6 +410,133 @@ void main() {
       tester.getRect(find.text('更新列表')).bottom,
       lessThanOrEqualTo(466),
     );
+  });
+
+  group('选用前检查节点', () {
+    const other = 'cn-sh-ct-01-06.bilivideo.com';
+    const question = '这个节点现在连不上，仍要使用吗？';
+    final results = <Object?>[];
+    late _FakeAdapter adapter;
+
+    setUp(() {
+      results.clear();
+      CdnSpeedTester.debugAdapter = adapter = _FakeAdapter();
+      // 打开列表时停在上海
+      VideoUtils.customCDNUrl = _node;
+    });
+
+    tearDown(() => CdnSpeedTester.debugAdapter = null);
+
+    Future<void> open(WidgetTester tester, Widget dialog) async {
+      await _setView(tester, const Size(466, 678));
+      await tester.pumpWidget(_app(dialog, onResult: results.add));
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('列表：连得上时直接选用', (tester) async {
+      await open(tester, CdnNodeDialog(sample: _sample()));
+      await tester.tap(find.text(other));
+      await tester.pumpAndSettle();
+      expect(adapter.hosts, [other]);
+      expect(find.text(question), findsNothing);
+      expect(results, [other]);
+    });
+
+    testWidgets('列表：连不上时先确认，取消后留在列表里', (tester) async {
+      adapter.bad.add(other);
+      await open(tester, CdnNodeDialog(sample: _sample()));
+      await tester.tap(find.text(other));
+      await tester.pumpAndSettle();
+      expect(find.text(question), findsOneWidget);
+      expect(find.textContaining('HTTP 403'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(results, isEmpty);
+      expect(find.text(other), findsOneWidget);
+
+      await tester.tap(find.text(other));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(results, [other]);
+    });
+
+    testWidgets('列表：检查期间改点别的节点，以后点的为准', (tester) async {
+      adapter.bad.add(other);
+      final hold = adapter.hold = Completer();
+      final semantics = tester.ensureSemantics();
+      await open(tester, CdnNodeDialog(sample: _sample()));
+      await tester.tap(find.text(other));
+      await tester.pump();
+      expect(find.bySemanticsLabel(RegExp('正在检查节点')), findsOneWidget);
+      await tester.tap(find.text(_node));
+      await tester.pump();
+      hold.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(question), findsNothing);
+      expect(results, [_node]);
+      semantics.dispose();
+    });
+
+    testWidgets('列表：检查期间关掉对话框', (tester) async {
+      final hold = adapter.hold = Completer();
+      await open(tester, CdnNodeDialog(sample: _sample()));
+      await tester.tap(find.text(other));
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      hold.complete();
+      await tester.pumpAndSettle();
+      expect(results, [null]);
+      expect(find.text(question), findsNothing);
+    });
+
+    testWidgets('列表：直播节点不检查', (tester) async {
+      VideoUtils.liveCdnUrl = 'https://$_node';
+      addTearDown(() => VideoUtils.liveCdnUrl = null);
+      await open(tester, const CdnNodeDialog(isLive: true));
+      await tester.tap(find.text(other));
+      await tester.pumpAndSettle();
+      expect(adapter.hosts, isEmpty);
+      expect(results, [other]);
+    });
+
+    testWidgets('手动输入：连不上时先确认，取消后可以改', (tester) async {
+      adapter.bad.add(other);
+      await open(tester, CdnInputDialog(sample: _sample()));
+      await tester.enterText(find.byType(TextField), other);
+      await tester.pump();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(find.text(question), findsOneWidget);
+      await tester.tap(find.text('取消').last);
+      await tester.pumpAndSettle();
+      expect(results, isEmpty);
+      expect(_confirmOf(tester), isNotNull);
+
+      await tester.enterText(find.byType(TextField), _node);
+      await tester.pump();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(adapter.hosts, [other, _node]);
+      expect(results, [_node]);
+    });
+
+    test('不检查内置选项的域名，也不检查换不上节点的地址', () async {
+      final tester = CdnSpeedTester(sample: _sample());
+      expect(await tester.probeNode(CDNService.ali.host!), isNull);
+      tester.sample = VideoItem(
+        id: 80,
+        baseUrl: 'http://1.2.3.4:4483/upgcxcode/1.m4s?os=bcache',
+        quality: VideoQuality.values.first,
+      );
+      expect(await tester.probeNode(other), isNull);
+      expect(adapter.hosts, isEmpty);
+      tester.dispose();
+    });
   });
 
   group('保存 CDN 选择', () {

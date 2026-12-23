@@ -1,6 +1,7 @@
 import 'dart:async' show Timer;
 import 'dart:io' show HandshakeException, SocketException;
 
+import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/video.dart';
@@ -14,7 +15,8 @@ import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import 'package:flutter/foundation.dart'
+    show kDebugMode, debugPrint, visibleForTesting;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -69,6 +71,17 @@ Future<String> saveCdnSelectResult(CdnSelectResult result) async {
   }
 }
 
+/// 节点连不上时让用户确认要不要用，[reason] 来自 [CdnSpeedTester.probeNode]。
+Future<bool> confirmUnreachableNode(
+  BuildContext context,
+  String host,
+  String reason,
+) => showConfirmDialog(
+  context: context,
+  title: const Text('这个节点现在连不上，仍要使用吗？'),
+  content: Text('${CdnNodeStore.labelOf(host) ?? host}\n原因：$reason'),
+);
+
 /// 下载测速，供内置 CDN 全量测速与节点点按测速复用。
 ///
 /// [cancelAll] 和 [dispose] 会取消进行中的请求和计时器，被取消的测速返回 null。
@@ -87,21 +100,47 @@ class CdnSpeedTester {
 
   /// 建连到出结果的总时限，防止服务器迟迟不给数据
   static const _totalTimeout = Duration(seconds: 12);
+  static const _probeTimeout = Duration(seconds: 6);
 
-  Dio get dio => _dio ??= Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 6),
-      receiveTimeout: const Duration(seconds: 6),
-      responseType: ResponseType.bytes,
-      headers: {
-        'user-agent': BrowserUa.pc,
-        'referer': HttpString.baseUrl,
-      },
-    ),
-  );
+  /// 测试时换成假的，不发网络请求
+  @visibleForTesting
+  static HttpClientAdapter? debugAdapter;
+
+  Dio get dio => _dio ??= _createDio();
+
+  static Dio _createDio() {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 6),
+        responseType: ResponseType.bytes,
+        // 403 等错误页也会触发 onReceiveProgress，不能当成收到了视频数据
+        receiveDataWhenStatusError: false,
+        headers: {
+          'user-agent': BrowserUa.pc,
+          'referer': HttpString.baseUrl,
+        },
+      ),
+    );
+    if (debugAdapter case final adapter?) {
+      dio.httpClientAdapter = adapter;
+    }
+    return dio;
+  }
+
+  /// 播放地址过期后哪个节点都会返回 403，不能拿来测
+  static bool _isExpired(BaseItem sample) {
+    final url = sample.playUrls.firstOrNull;
+    final deadline = int.tryParse(
+      (url == null ? null : Uri.tryParse(url))?.queryParameters['deadline'] ??
+          '',
+    );
+    return deadline != null &&
+        deadline * 1000 < DateTime.now().millisecondsSinceEpoch;
+  }
 
   Future<BaseItem> getSample() async {
-    if (sample case final sample?) {
+    if (sample case final sample? when !_isExpired(sample)) {
       return sample;
     }
     final result = await VideoHttp.videoUrl(
@@ -126,9 +165,40 @@ class CdnSpeedTester {
     return timer;
   }
 
+  /// 测 [host] 这个节点本身用的地址：显式传入的节点优先于当前的 CDN 设置，备用
+  /// URL 作底。Akamai 节点由 [VideoUtils.getCdnUrl] 按内置的 Akamai 选项取带签名的
+  /// 地址，和选中后实际播放时一致
+  static String nodeUrl(BaseItem sample, String host) => VideoUtils.getCdnUrl(
+    sample.playUrls,
+    defaultCDNService: CDNService.backupUrl,
+    customHost: host,
+  );
+
+  /// [measure] 的结果是速度，不是错误
+  static bool isSpeed(String result) => result.endsWith('MB/s');
+
+  /// 选用自定义节点前看它现在能不能连上，最多等几秒。能连上或没法判断时返回
+  /// null，连不上时返回简短的中文原因。内置选项的域名不检查。
+  Future<String?> probeNode(String host) async {
+    if (VideoUtils.builtinServiceOf(host) != null) return null;
+    final String url;
+    try {
+      url = nodeUrl(await getSample().timeout(_probeTimeout), host);
+    } catch (e) {
+      // 取不到测试用的视频，不能说明节点有问题
+      if (kDebugMode) debugPrint('CDN probe failed: $e');
+      return null;
+    }
+    // 这个视频的地址换不了节点（mcdn、IP 等），测到的不是这个节点
+    if (Uri.tryParse(url)?.host != host) return null;
+    final result = await measure(url, probeOnly: true);
+    return result == null || isSpeed(result) ? null : result;
+  }
+
   /// 从首包到达开始计时（剔除建连与首字节耗时），下载 2MB 或 5s 即出结果。
   /// 返回速度或简短的中文错误；被 [cancelAll] / [dispose] 取消时返回 null。
-  Future<String?> measure(String url) async {
+  /// [probeOnly] 为 true 时只看能不能收到数据，收到首包就结束。
+  Future<String?> measure(String url, {bool probeOnly = false}) async {
     if (_disposed) return null;
     final token = CancelToken();
     _tokens.add(token);
@@ -160,7 +230,7 @@ class CdnSpeedTester {
 
     Timer? capTimer;
     final totalTimer = _timer(
-      _totalTimeout,
+      probeOnly ? _probeTimeout : _totalTimeout,
       () => finish(snapshot() ?? '超时'),
     );
 
@@ -173,6 +243,10 @@ class CdnSpeedTester {
           if (dataStart == null) {
             dataStart = DateTime.now().microsecondsSinceEpoch;
             baseline = count;
+            if (probeOnly && count > 0) {
+              finish(snapshot() ?? format(0, 1));
+              return;
+            }
             // 服务器发了首包后停住时，也按时出结果
             capTimer = _timer(
               _maxDuration,
@@ -484,6 +558,7 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
       context: context,
       builder: (context) => CdnInputDialog(
         initialValue: VideoUtils.activeCustomHost,
+        sample: _tester?.sample ?? widget.sample,
       ),
     );
     if (host != null && mounted) {
@@ -593,10 +668,14 @@ class CdnInputDialog extends StatefulWidget {
   const CdnInputDialog({
     super.key,
     this.initialValue,
+    this.sample,
     this.isLive = false,
   });
 
   final String? initialValue;
+
+  /// 检查点播节点能不能连上时用的视频
+  final BaseItem? sample;
   final bool isLive;
 
   @override
@@ -614,6 +693,11 @@ class _CdnInputDialogState extends State<CdnInputDialog> {
   /// 字符，打字时马上提示。
   late bool _showAllErrors;
 
+  CdnSpeedTester? _tester;
+
+  /// 点了「确定」，正在检查节点能不能连上
+  bool _checking = false;
+
   @override
   void initState() {
     super.initState();
@@ -625,6 +709,7 @@ class _CdnInputDialogState extends State<CdnInputDialog> {
 
   @override
   void dispose() {
+    _tester?.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -650,13 +735,29 @@ class _CdnInputDialogState extends State<CdnInputDialog> {
     }
   }
 
-  void _onConfirm() {
+  Future<void> _onConfirm() async {
+    if (_checking) return;
     final text = _controller.text;
-    if (_canConfirm(text)) {
-      Navigator.pop(context, _normalize(text) ?? '');
-    } else if (text.trim().isNotEmpty) {
-      setState(() => _showAllErrors = true);
+    if (!_canConfirm(text)) {
+      if (text.trim().isNotEmpty) {
+        setState(() => _showAllErrors = true);
+      }
+      return;
     }
+    final host = _normalize(text) ?? '';
+    // 测试用的是点播视频，测不了直播节点
+    if (!widget.isLive) {
+      setState(() => _checking = true);
+      final tester = _tester ??= CdnSpeedTester(sample: widget.sample);
+      final error = await tester.probeNode(host);
+      if (!mounted) return;
+      if (error != null) {
+        setState(() => _checking = false);
+        if (!await confirmUnreachableNode(context, host, error)) return;
+        if (!mounted) return;
+      }
+    }
+    Navigator.pop(context, host);
   }
 
   Future<void> _pickLiveNode() async {
@@ -708,6 +809,7 @@ class _CdnInputDialogState extends State<CdnInputDialog> {
               final host = _normalize(text);
               return TextField(
                 controller: _controller,
+                readOnly: _checking,
                 autofocus: true,
                 keyboardType: TextInputType.url,
                 autocorrect: false,
@@ -755,8 +857,10 @@ class _CdnInputDialogState extends State<CdnInputDialog> {
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _controller,
           builder: (context, value, _) => TextButton(
-            onPressed: _canConfirm(value.text) ? _onConfirm : null,
-            child: const Text('确定'),
+            onPressed: !_checking && _canConfirm(value.text)
+                ? _onConfirm
+                : null,
+            child: Text(_checking ? '检查中…' : '确定'),
           ),
         ),
       ],

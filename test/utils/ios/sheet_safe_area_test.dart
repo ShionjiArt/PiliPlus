@@ -27,10 +27,24 @@ void main() {
     WidgetTester tester,
     void Function(BuildContext context) open, {
     ThemeData? theme,
+    double uiScale = 1,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: theme,
+        // 和 MyApp 一样按界面缩放换算
+        builder: (context, child) {
+          final data = MediaQuery.of(context);
+          return MediaQuery(
+            data: data.copyWith(
+              size: data.size / uiScale,
+              padding: data.padding / uiScale,
+              viewPadding: data.viewPadding / uiScale,
+              devicePixelRatio: data.devicePixelRatio * uiScale,
+            ),
+            child: child!,
+          );
+        },
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () => open(context),
@@ -80,15 +94,69 @@ void main() {
     await tester.pumpAndSettle();
     IOSNativeTabBar.verticalBarHidden.value = true;
     await tester.pumpAndSettle();
-    expect(sheetRect(tester).left, 0);
-    expect(sheetRect(tester).right, 466, reason: '右边不能空出一条');
-    expect(sheetRect(tester).bottom, 678);
+    expect(
+      sheetRect(tester),
+      const Rect.fromLTRB(0, 72, 466, 678),
+      reason: '右边不能空出一条',
+    );
 
     IOSNativeTabBar.verticalBarHidden.value = false;
     setView(tester, unfolded, unfoldedPadding);
     await tester.pumpAndSettle();
     expect(sheetRect(tester), const Rect.fromLTRB(0, 59, 626, 890));
     expect(tester.state(find.byType(_Stateful)), same(state));
+  });
+
+  // 摄像头在右上角（y 29–66），全高的弹窗右上角的按钮不能落到它下面
+  testWidgets('keeps a full-height sheet below the camera in folded portrait', (
+    tester,
+  ) async {
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    setView(tester, folded, foldedPadding);
+    await pumpApp(tester, openFull);
+    expect(sheetRect(tester), const Rect.fromLTRB(0, 72, 466, 678));
+
+    // 转成横屏后摄像头不在顶部
+    final state = tester.state(find.byType(_Stateful));
+    setView(
+      tester,
+      folded.flipped,
+      const FakeViewPadding(left: 84, bottom: 21),
+    );
+    await tester.pumpAndSettle();
+    expect(sheetRect(tester), const Rect.fromLTRB(0, 0, 678, 466));
+    expect(tester.state(find.byType(_Stateful)), same(state));
+  });
+
+  testWidgets('converts the camera inset with the UI scale', (tester) async {
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    setView(tester, folded, foldedPadding);
+    await pumpApp(tester, openFull, uiScale: 1.2);
+    expect(sheetRect(tester).top, moreOrLessEquals(72 / 1.2));
+  });
+
+  testWidgets('has no camera inset on the inner display', (tester) async {
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    setView(
+      tester,
+      unfolded.flipped,
+      const FakeViewPadding(right: 84, bottom: 21),
+    );
+    await pumpApp(tester, openFull);
+    expect(sheetRect(tester), const Rect.fromLTRB(0, 0, 890, 626));
+  });
+
+  testWidgets('does not move a short sheet', (tester) async {
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    setView(tester, folded, foldedPadding);
+    await pumpApp(
+      tester,
+      (context) => IOSNativeTabBar.showSheet<void>(
+        context: context,
+        builder: (_) => const SizedBox(width: double.infinity, height: 100),
+      ),
+    );
+    expect(sheetRect(tester), const Rect.fromLTRB(0, 578, 466, 678));
   });
 
   // showSheet 自己推路由，默认值要和 showModalBottomSheet 保持一致

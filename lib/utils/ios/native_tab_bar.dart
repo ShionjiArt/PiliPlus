@@ -238,8 +238,9 @@ abstract final class IOSNativeTabBar {
   }
 
   /// [_SheetRoute] 的安全区。竖状态栏显示时和 `useSafeArea: true` 一样让开
-  /// 上、左、右，隐藏时和 `useSafeArea: false` 一样铺满；只改参数，不改组件
-  /// 结构，弹窗内容不会重建
+  /// 上、左、右，隐藏时和 `useSafeArea: false` 一样铺满，但拉到最高也不盖住
+  /// 摄像头那一行（见 [_cameraTopInset]）；只改参数，不改组件结构，弹窗内容
+  /// 不会重建
   static Widget _sheetSafeArea(Widget sheet) => ValueListenableBuilder<bool>(
     valueListenable: verticalBarHidden,
     builder: (context, _, sheet) {
@@ -249,11 +250,27 @@ abstract final class IOSNativeTabBar {
         left: avoid,
         right: avoid,
         bottom: false,
+        minimum: EdgeInsets.only(top: avoid ? 0 : _cameraTopInset(context)),
         child: sheet!,
       );
     },
     child: sheet,
   );
+
+  /// 竖状态栏隐藏时顶部要让出的高度。合上竖屏时摄像头在屏幕右上角（距顶边
+  /// 约 29–66pt），原生层给的顶部安全区却是 0，拉到全高的弹窗右上角的按钮
+  /// 会落到摄像头下面，所以留出 [verticalBarMinInset]。合上横屏时摄像头不在
+  /// 顶部，展开的内屏没有摄像头，都不用留
+  static double _cameraTopInset(BuildContext context) {
+    // 展开与否只看窗口的实际尺寸，读 sizeOf 让开合、旋转时重新判断
+    final size = MediaQuery.sizeOf(context);
+    if (size.width >= size.height || IOSFoldableHelper.isUnfolded) return 0;
+    // 原生 pt 换算成界面缩放后的逻辑像素
+    final uiScale =
+        MediaQuery.devicePixelRatioOf(context) /
+        View.of(context).devicePixelRatio;
+    return verticalBarMinInset / uiScale;
+  }
 
   /// 对话框的安全区，替换 [DialogRoute] 默认的 [SafeArea]（见
   /// `lib/scripts/material/dialog_safe_area.patch`）。

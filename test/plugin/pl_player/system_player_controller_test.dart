@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -51,6 +52,9 @@ void main() {
   /// Answers to `load`; null is a success.
   late Future<String?> Function() onLoad;
 
+  /// Answer to `screenshot`: a PNG.
+  Uint8List? screenshot;
+
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = binding.defaultBinaryMessenger;
   const channel = MethodChannel('piliplus/system_player');
@@ -75,6 +79,7 @@ void main() {
         return switch (call.method) {
           'create' => ++nextId,
           'load' => await onLoad(),
+          'screenshot' => screenshot,
           _ => null,
         };
       })
@@ -302,6 +307,28 @@ void main() {
       expect(controller.isMuted, isTrue);
       controller.setMuted(false);
       expect(volumes(), [0.0, 0.125]);
+    });
+  });
+
+  group('screenshotImage', () {
+    tearDown(() => screenshot = null);
+
+    test('is the frame of the system player', () async {
+      // A transparent PNG of 1 x 1.
+      screenshot = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGA'
+        'WjR9awAAAABJRU5ErkJggg==',
+      );
+      final image = await controller.screenshotImage();
+      expect(methods(), ['screenshot']);
+      expect((image?.width, image?.height), (1, 1));
+      image?.dispose();
+    });
+
+    test('is null without a frame, or with a broken one', () async {
+      expect(await controller.screenshotImage(), isNull);
+      screenshot = Uint8List(4);
+      expect(await controller.screenshotImage(), isNull);
     });
   });
 

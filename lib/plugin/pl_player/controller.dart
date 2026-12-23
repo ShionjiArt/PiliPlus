@@ -2665,14 +2665,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     videoShot = await VideoHttp.videoshot(bvid: bvid, cid: cid!);
   }
 
+  /// The current frame of whichever engine plays, or null if there is none.
+  /// The caller disposes it.
+  Future<ui.Image?> screenshotImage() async {
+    try {
+      return usingSystemPlayer.value
+          ? await _systemScreenshot()
+          : await videoPlayerController?.screenshot();
+    } catch (e) {
+      if (kDebugMode) debugPrint('screenshot failed: $e');
+      return null;
+    }
+  }
+
   int _screenshotState = 0;
   Future<void> takeScreenshot() async {
     if (_screenshotState > 0) return;
     _screenshotState = 1;
     SmartDialog.showToast('截图中');
-    final image = usingSystemPlayer.value
-        ? await _systemScreenshot()
-        : await videoPlayerController?.screenshot();
+    final image = await screenshotImage();
     if (image != null) {
       SmartDialog.showToast('点击弹窗或按 Enter 保存截图');
       await showDialog(

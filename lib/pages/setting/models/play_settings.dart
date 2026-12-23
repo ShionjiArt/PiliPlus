@@ -304,12 +304,15 @@ List<SettingsModel> get playSettings => [
     leading: const Icon(Icons.open_in_full),
     onTap: (_, _) => Get.toSafe(const FullScreenSc()),
   ),
-  const SwitchModel(
+  SwitchModel(
     title: '竖屏扩大展示',
     subtitle: '小屏竖屏视频宽高比由16:9扩大至1:1（不支持收起）；横屏适配时，扩大至9:16',
-    leading: Icon(Icons.expand_outlined),
+    leading: const Icon(Icons.expand_outlined),
     setKey: SettingBoxKey.enableVerticalExpand,
     defaultVal: false,
+    // 上游重写视频页后，用到这个开关的横屏布局还没有实现，见
+    // video_layout_constraints.dart 的 defineVideoLayoutType
+    lockedOffReason: Platform.isIOS ? '新版横屏布局暂不支持，等上游实现' : null,
   ),
   const SwitchModel(
     title: '自动全屏',

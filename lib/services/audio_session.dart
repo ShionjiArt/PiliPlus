@@ -1,6 +1,7 @@
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 class AudioSessionHandler {
   late AudioSession _session;
@@ -18,7 +19,7 @@ class AudioSessionHandler {
     _session = await AudioSession.instance;
     _session.configure(const AudioSessionConfiguration.music());
 
-    _session.interruptionEventStream.listen(_onInterrupted);
+    _session.interruptionEventStream.listen(onInterrupted);
 
     // 耳机拔出暂停
     _session.becomingNoisyEventStream.listen((_) {
@@ -27,7 +28,8 @@ class AudioSessionHandler {
     });
   }
 
-  void _onInterrupted(AudioInterruptionEvent event) {
+  @visibleForTesting
+  void onInterrupted(AudioInterruptionEvent event) {
     if (event.begin) {
       final player = PlPlayerController.instance;
       switch (event.type) {
@@ -37,13 +39,16 @@ class AudioSessionHandler {
           }
         case .pause:
         case .unknown:
+          // 打断不一定有结束事件，上一次留下的标记不能算到这一次
+          _shouldResume = false;
           final isAudioPlaying = videoPlayerServiceHandler?.isPlaying;
           if (isAudioPlaying != null) {
             if (isAudioPlaying()) {
               _shouldResume = true;
               videoPlayerServiceHandler?.onPause?.call();
             }
-          } else if (player != null && player.playerStatus.isPlaying) {
+          } else if (player != null &&
+              (player.playerStatus.isPlaying || player.justStoppedBySystem)) {
             _shouldResume = true;
             player.pause(isInterrupt: true);
           }
@@ -59,7 +64,9 @@ class AudioSessionHandler {
             videoPlayerServiceHandler?.onPlay?.call() ??
                 PlPlayerController.instance?.play();
           }
+        // 打断结束了，但系统不建议接着播
         case .unknown:
+          _shouldResume = false;
       }
     }
   }

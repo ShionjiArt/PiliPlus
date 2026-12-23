@@ -380,20 +380,21 @@ class HeaderControlState extends State<HeaderControl>
                   descStyle: subTitleStyle,
                 ),
                 if (PlatformUtils.isMobile)
-                  if (plPlayerController.videoPlayerController
-                      case final player?)
+                  if (plPlayerController.videoPlayerController != null)
                     Builder(
                       builder: (context) => ListTile(
                         dense: true,
                         leading: const Icon(Icons.volume_up, size: 20),
                         title: const Text('播放器音量'),
                         subtitle: Text(
-                          '当前: ${Pref.playerVolume.toStringAsFixed(0)}%',
+                          '当前: ${Pref.playerVolume.toStringAsFixed(0)}%'
+                          '${Pref.playerVolume > 100 && plPlayerController.usingSystemPlayer.value ? '，系统播放器最高 100%' : ''}',
                         ),
                         onTap: () => showPlayerVolumeDialog(
                           context,
                           () => (context as Element).markNeedsBuild(),
-                          onChanged: player.setVolume,
+                          // 调音量时一并取消静音
+                          onChanged: (_) => plPlayerController.setMuted(false),
                         ),
                       ),
                     ),

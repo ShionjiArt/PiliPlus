@@ -147,11 +147,15 @@ class _MainAppState extends PopScopeState<MainApp>
   bool get _isCurrentRoute =>
       IOSNativeTabBar.navigationObserver.pageOf(context)?.isCurrent ?? true;
 
+  /// 「发现新版本」是浮层，不是路由，要另外判断
+  bool get _isCovered =>
+      !_isCurrentRoute || SmartDialog.checkExist(tag: Update.dialogTag);
+
   /// 系统标签栏在 Flutter 视图外面，弹窗的遮罩挡不住它。开着弹窗时不切换页面，
   /// 把系统标签栏已经改掉的选中改回来
   void _onSelectNativeTab(int index) {
     if (!mounted) return;
-    if (_isCurrentRoute && !SmartDialog.checkExist(tag: Update.dialogTag)) {
+    if (!_isCovered) {
       _mainController.setIndex(index);
     } else {
       IOSNativeTabBar.setSelected(_mainController.selectedIndex.value);
@@ -177,7 +181,7 @@ class _MainAppState extends PopScopeState<MainApp>
 
   Future<void> _onTool(String id) async {
     // 这些按钮只在一级页面显示，这里再确认一次，避免点击晚到时叠开页面
-    if (!mounted || !_isCurrentRoute) return;
+    if (!mounted || _isCovered) return;
     switch (id) {
       case 'search':
         Get.toNamed(

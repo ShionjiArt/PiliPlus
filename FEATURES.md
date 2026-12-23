@@ -15,8 +15,8 @@
 - [x] 首页、动态、我的使用系统原生的 Liquid Glass 标签栏，并放进竖状态栏
 - [x] 页面、播放器控件和直播间都避开竖状态栏
 - [x] 左右切换标签时，下一页从竖状态栏下面滑进来（透过竖栏上的玻璃按钮能看到），停下后内容仍避开竖状态栏（[#42](https://github.com/ShionjiART/PiliPlus/pull/42)）。后来修复合上时打开视频再展开，播放器下方的简介变成空白（[#47](https://github.com/ShionjiART/PiliPlus/pull/47)）
-- [x] 合上时播放器底部的进度条铺满整行（摄像头只在竖栏顶部，挡不到），下面一排按钮仍避开竖栏，合上全屏也一样（[#35](https://github.com/ShionjiART/PiliPlus/pull/35)）。控件隐藏时的细进度条起初改成避开竖栏（[#24](https://github.com/ShionjiART/PiliPlus/pull/24)），后来改回铺满（[#35](https://github.com/ShionjiART/PiliPlus/pull/35)）
-- [x] 合上时播放器的锁定按钮、截图按钮和下面一排按钮也和进度条一样铺到竖栏上，不再空出一截（摄像头只在竖栏顶部，挡不到）；普通 iPhone 横屏时仍避开灵动岛（[#48](https://github.com/ShionjiART/PiliPlus/pull/48)）
+- [x] 合上时播放器底部的进度条铺满整行（摄像头在竖栏顶部时挡不到），下面一排按钮仍避开竖栏，合上全屏也一样（[#35](https://github.com/ShionjiART/PiliPlus/pull/35)）。控件隐藏时的细进度条起初改成避开竖栏（[#24](https://github.com/ShionjiART/PiliPlus/pull/24)），后来改回铺满（[#35](https://github.com/ShionjiART/PiliPlus/pull/35)）
+- [x] 合上时播放器的锁定按钮、截图按钮和下面一排按钮也和进度条一样铺到竖栏上，不再空出一截（摄像头在竖栏顶部时挡不到）；普通 iPhone 横屏时仍避开灵动岛（[#48](https://github.com/ShionjiART/PiliPlus/pull/48)）
 - [x] 视频页隐藏时间和 Wi-Fi，内容铺满竖状态栏的位置（合上和展开都是）
 - [x] 展开竖屏时视频页也隐藏顶部的时间和 Wi-Fi，播放器铺到屏幕最上面，不再留一条黑边，和合上、横屏时一致（[#52](https://github.com/ShionjiART/PiliPlus/pull/52)）
 - [x] 视频页的对话框（播放信息等）在整个屏幕里居中，不再往左上偏：竖状态栏隐藏时不再让开它，上下也留出相同的边距，较高的对话框不会碰到摄像头（[#48](https://github.com/ShionjiART/PiliPlus/pull/48)）。后来改为左右两边留出竖状态栏的宽度来避开摄像头，上下不再额外留空，和展开竖屏一样铺满；合上横屏时播放信息等对话框不再只显示两三行（[#71](https://github.com/ShionjiART/PiliPlus/pull/71)）。再后来修复开合时对话框被整个重建：测速结果、输入的文字不再丢失（[#80](https://github.com/ShionjiArt/PiliPlus/pull/80)）
@@ -45,6 +45,19 @@
 - [x] 音乐详情页顶部也不再空出一条：歌曲卡片直接在最上面，往上滑过后顶栏才浮出来，评论栏停在顶栏下面（[#41](https://github.com/ShionjiART/PiliPlus/pull/41)）
 - [x] 动态详情和音乐页的顶栏在浮动和普通之间切换时，不再重建页面、丢失滚动位置（[#56](https://github.com/ShionjiART/PiliPlus/pull/56)）
 - [x] 合上时视频页暂停后往上滑、播放器收成一条工具栏，右边的 ⋮ 不再被摄像头挡住：按钮和播放器控件一样避开左右安全区（[#40](https://github.com/ShionjiART/PiliPlus/pull/40)）
+- [x] 开合和旋转时少出错（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）：
+  - 视频页开合手机不再误进全屏；侧着拿合上只回到竖屏，想全屏再转一下手机
+  - 从视频页或直播间点进别的页面后转手机，不再把眼前的页面转成横屏
+  - 在搜索页打字时开合或旋转，键盘不再收起
+  - 动态详情、音乐页的正文和文章页的评论停在原来的位置，不再跳回顶部
+  - 番剧等视频的标签不再跳到别的页，例如「评论」变成「播放列表」
+  - 展开横屏打开或切换到竖屏视频后再合上，播放器高度和全屏方向不再出错
+- [x] 首页列表换方向滑动时，不再有一段拖不动（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 从视频页的弹窗或评论框打开新页面时，竖状态栏恢复显示（有返回键和时间），返回视频页后再隐藏；开着弹窗时点系统标签栏，不会在弹窗下面切换页面（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 更多内容避开摄像头和竖状态栏：合上横屏且竖栏在右时的播放器进度条和「退出全屏」、合上竖屏时拉到全高的弹窗、「发现新版本」对话框、长按视频弹出的封面、无痕模式提示和较长的提示。视频页弹窗开着时开合，也不再在一侧空出一条（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 直播间：合上竖屏时聊天区和输入栏不再被竖栏挡住；展开横屏时聊天栏恢复正常宽度；全屏时和视频页一样隐藏竖栏；关闭醒目留言后不再能滑到空白页（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 展开后不全屏看视频时，底栏恢复「画面比例」和「画质」按钮（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 设置：导入平板的备份后，「横屏适配」自动恢复为「自动」；调整界面缩放后开合判断仍然准确；由系统标签栏导航时，不再显示不起作用的底栏和侧边栏选项（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 - [x] 移植 [Stasert](https://github.com/Stasert) 的竖栏导航等功能：能用的都已移植，其余几项决定不移植，逐项记录见 [#2](https://github.com/ShionjiART/PiliPlus/issues/2)
 
 ## 播放
@@ -67,11 +80,19 @@
 - [x] 视频设置新增 CDN 节点选择：可以从按地区和运营商分组的 B 站节点表里挑一个，逐个测速对比下载速度，也可以手动输入节点（只接受 B 站的视频域名）。选好后播放（包括系统播放器和 AirPlay）和离线缓存都用这个节点。节点表来自 Kanda-Akihito-Kun 的 [ccb](https://github.com/Kanda-Akihito-Kun/ccb)（MIT 许可），可以在对话框里更新。功能来自 Starfallan 的 [PiliNara](https://github.com/Starfallan/PiliNara)，由 shiyu-zzy 移植到本仓库（[#74](https://github.com/ShionjiArt/PiliPlus/pull/74)），许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 - [x] 视频页左侧 48pt 宽边缘右滑返回：合上外屏单手操作时，系统 20pt 的触发区经常划不到，返回不灵；这里沿用系统同一套跟手转场（350ms、同一曲线、快甩与过半个屏的判定），只把可触发宽度放宽到 48pt（[#75](https://github.com/ShionjiArt/PiliPlus/pull/75)）
+- [x] 播放地址约 2 小时过期后自动换新的：看长视频、暂停一晚或返回页面后，按原来的画质从原位置接着播（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 系统播放器：来电、Siri、闹钟结束后自动接着播；打开视频后直接回桌面也会自动进入画中画，画中画里连播时窗口不再消失；开着自动画中画锁屏，声音继续；缓冲时暂停后屏幕会正常熄灭；外接键盘按 M 可以静音；评论的「视频截图」可用；旧格式的离线视频不再只有声音（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 加载中点转圈图标，不再让上一个视频在后台出声，HDR 也不会被换成普通播放（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 修复有的视频一直「加载中」：接口只给 PCDN 地址时，换到镜像站却留着原来的端口，永远连不上（原版也有）（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] CDN：选用自定义节点前先检查能不能连上；选到内置镜像时直接切到对应选项；直播 CDN 填错会当场说明原因，也可以粘贴整条直播流链接；节点列表的地区菜单恢复可用；「音频不跟随 CDN 设置」对听视频页也有效（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 
 ## 离线缓存
 
 - [x] 修复网络不好时缓存「瞬间完成」但视频不完整：下载完核对文件大小，断了自动续传，续传多次仍不完整就标为失败；续传时换了视频流会从头下载（[#15](https://github.com/ShionjiART/PiliPlus/pull/15)）
 - [x] 修复存储空间满等写入出错时，残缺的缓存仍显示「已完成」：现在照常续传，重试几次仍失败就标为失败（[#53](https://github.com/ShionjiART/PiliPlus/pull/53)）
+- [x] iOS 的离线缓存可以在「文件」App 里直接看到：我的 iPhone → PiliPlus → download，仍会进系统备份；旧缓存在更新后第一次启动时自动搬过去。之后如果退回 v9 或更早的版本，离线缓存列表会暂时是空的，重新更新就会恢复，不要因此卸载 App。目录按编号命名，多数视频的画面和声音是分开的两个文件（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 一个缓存失败后，后面排队的会接着下载；大文件中途多次切换网络也能续传下完；自定义节点失效时换回内置 CDN 的地址；刚开始时点暂停会真的停下（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 离线视频退到后台后被划掉，不再丢失观看进度；文件夹里只有一集且设为「列表循环」时会重播（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 
 ## 投屏
 
@@ -79,6 +100,7 @@
 - [x] 支持 AirPlay 投屏，和现有的局域网投屏并存（[#14](https://github.com/ShionjiART/PiliPlus/pull/14)）
 - [x] AirPlay 投原画质：4K 和 HDR 真彩都能投（杜比视界能不能投还没确认），选好设备前手机不预先下载，投不出来时自动退回原来的方式（[#65](https://github.com/ShionjiART/PiliPlus/pull/65)）
 - [x] Android 只开流量时，投屏搜索不再对运营商内网扫描（[#53](https://github.com/ShionjiART/PiliPlus/pull/53)）
+- [x] 局域网投屏失败时会提示，同一台电视可以直接再点重投（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 
 ## 关于和更新
 
@@ -90,7 +112,9 @@
 
 暂不处理，记录在这里。
 
-- 合上横屏、竖状态栏在右边时，摄像头在竖栏下端（屏幕右下角），会压住播放器进度条的末端，并紧挨着右下角的「退出全屏」按钮。竖栏在左边时摄像头在左上角，不受影响。进度条和底部按钮铺到竖栏上时只考虑了摄像头在竖栏上端的情况（[#35](https://github.com/ShionjiART/PiliPlus/pull/35) 和 [#48](https://github.com/ShionjiART/PiliPlus/pull/48)）
+- 「竖屏扩大展示」在新版视频页里不起作用：原版重做视频页时去掉了横屏的竖视频布局，设置里已置灰，等原版实现
+- 播放视频时自定义 CDN 节点失效，不会自动换节点，需要在视频页菜单里切换
+- 动态详情和音乐页展开横屏打开的楼中楼回复，合上或旋转后会关闭
 
 ## 开发
 

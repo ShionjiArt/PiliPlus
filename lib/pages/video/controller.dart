@@ -211,6 +211,10 @@ class VideoDetailController extends GetxController
   double? tmpVideoHeight;
   late double lastPinnedHeight = maxVideoHeight;
 
+  /// 上面几个高度由竖屏布局的 VideoHeader 在排版时设置。横屏布局没有
+  /// VideoHeader，一直全屏时它也不算，这时还没有值
+  bool _hasVideoConstraints = false;
+
   void onSetVideoConstraints(
     double videoHeight,
     double minVideoHeight,
@@ -219,6 +223,7 @@ class VideoDetailController extends GetxController
     this.videoHeight = videoHeight;
     this.minVideoHeight = minVideoHeight;
     this.maxVideoHeight = maxVideoHeight;
+    _hasVideoConstraints = true;
   }
 
   void refreshPage() {
@@ -262,8 +267,8 @@ class VideoDetailController extends GetxController
         }
       }
       final newIsVertical = height > width;
-      if (_scrollCtr?.hasClients != true) {
-        videoHeight = newIsVertical ? maxVideoHeight : minVideoHeight;
+      if (!_hasVideoConstraints || _scrollCtr?.hasClients != true) {
+        // 高度不用管，VideoHeader 排版时会按 isVertical 重算
         if (isVertical.rawValue != newIsVertical) {
           isVertical.value = newIsVertical;
           _needRefreshOnDimensionChanged(newIsVertical);
@@ -315,7 +320,9 @@ class VideoDetailController extends GetxController
           refreshPage();
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (kDebugMode) rethrow;
+    }
   }
 
   final isLoginVideo = Accounts.get(AccountType.video).isLogin;
@@ -364,11 +371,17 @@ class VideoDetailController extends GetxController
     }
     // volume
     volume = entry.volume;
+    var width = entry.ep?.width ?? entry.pageData?.width ?? 1;
+    var height = entry.ep?.height ?? entry.pageData?.height ?? 1;
+    // 官方客户端的缓存记的是旋转前的宽高，和 PageInfo.isVertical 的判断一致
+    if ((entry.ep?.rotate ?? entry.pageData?.rotate) == 1) {
+      (width, height) = (height, width);
+    }
     firstVideo = VideoItem(
       id: entry.preferedVideoQuality,
       quality: VideoQuality.fromCode(entry.preferedVideoQuality),
-      width: entry.ep?.width ?? entry.pageData?.width ?? 1,
-      height: entry.ep?.height ?? entry.pageData?.height ?? 1,
+      width: width,
+      height: height,
     );
     if (watchProgress.get(cid.value.toString()) case final int progress?) {
       if (progress >= entry.totalTimeMilli - 400) {

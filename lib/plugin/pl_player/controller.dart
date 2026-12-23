@@ -1180,6 +1180,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// has answered.
   int? _systemLoadedGen;
 
+  /// The [setDataSource] call whose source mpv last opened. mpv remembers an
+  /// older video after it stops, e.g. while the system player loads.
+  int? _mpvOpenedGen;
+
   /// When the system player last stopped by itself (not through [pause]).
   /// An error right after that is what stopped it.
   DateTime? _systemStoppedAt;
@@ -1345,15 +1349,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         (audio != null && VideoUtils.usesCustomCDN(audio));
   }
 
-  /// The system player failed mid-playback: continue with mpv where it stopped.
-  Future<void> _fallbackToMpv(String error) async {
+  /// The system player failed mid-playback: continue with mpv where it
+  /// stopped. [resume]: play even if it was not playing.
+  Future<void> _fallbackToMpv(String error, {bool resume = false}) async {
     // While a newer source loads, errors come from the item it replaces; the
     // load itself reports a failure of the new one.
     if (!_canSwitchToMpv) return;
     if (kDebugMode) debugPrint('system player error: $error');
     // Keep playing only if it was playing, or the error just stopped it.
     final stoppedAt = _systemStoppedAt;
-    final resume =
+    resume =
+        resume ||
         playerStatus.isPlaying ||
         (stoppedAt != null &&
             DateTime.now().difference(stoppedAt) < const Duration(seconds: 1));
@@ -1385,6 +1391,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       player.error.listen(_fallbackToMpv),
       player.fastForward.listen(_onSystemFastForward),
     ];
+  }
+
+  /// Plays [source] with [player] as if [setDataSource] had loaded it.
+  @visibleForTesting
+  void debugUseSystemPlayer(
+    SystemPlayer player,
+    SystemPlayerSource source, {
+    MpvPlanner? mpvPlan,
+  }) {
+    dataSource = NetworkSource(
+      videoSource: source.video.url,
+      audioSource: source.audio?.url,
+    );
+    _systemPlayer = player;
+    _systemSource = source;
+    _systemLoadedGen = _sourceGen;
+    _mpvPlanner = mpvPlan;
+    usingSystemPlayer.value = true;
+    _startSystemListeners(player);
   }
 
   late final buffer = Pref.initBuffer(_playbackSpeed.value);
@@ -1456,6 +1481,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     assert(!isLive || seekTo == null);
+    _mpvOpenedGen = _sourceGen;
     await player.open(
       Media(
         video,
@@ -1467,25 +1493,46 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void>? refreshPlayer() {
+    // While a video loads, it opens by itself. Refreshing would open the
+    // previous one again, or cancel the load of the system player.
+    if (_processing || _movingToMpvGen == _sourceGen) {
+      return null;
+    }
     if (dataSource is FileSource) {
       return null;
     }
     if (usingSystemPlayer.value) {
-      return _systemPlayer!
-          .load(
-            _systemSource!,
-            headers: systemPlayerHeaders,
-            start: currentPosition,
-            bufferSec: Pref.bufferSec,
-          )
-          .then((_) => _systemPlayer?.play());
+      return _refreshSystemPlayer(_systemPlayer!);
     }
-    if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
+    if (_videoPlayerController case final ctr?
+        when _mpvOpenedGen == _sourceGen && ctr.current.isNotEmpty) {
       var media = ctr.current.last;
       if (!isLive) media = media.copyWith(start: ctr.state.position);
       return ctr.open(media, play: true);
     }
     return null;
+  }
+
+  Future<void> _refreshSystemPlayer(SystemPlayer player) async {
+    final gen = _sourceGen;
+    final error = await player.load(
+      _systemSource!,
+      headers: systemPlayerHeaders,
+      start: currentPosition,
+      bufferSec: Pref.bufferSec,
+    );
+    // Another video or mpv took over, or another refresh cancelled this one.
+    if (gen != _sourceGen ||
+        gen == _movingToMpvGen ||
+        player != _systemPlayer ||
+        error == SystemPlayer.cancelled) {
+      return;
+    }
+    if (error == null) {
+      await player.play();
+    } else {
+      await _fallbackToMpv(error, resume: true);
+    }
   }
 
   // 开始播放

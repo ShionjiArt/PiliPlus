@@ -1,6 +1,6 @@
 import 'dart:async' show StreamController, StreamSubscription, Timer;
 import 'dart:convert' show ascii, utf8;
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'dart:math' show max, min, pow;
 import 'dart:ui' as ui;
 
@@ -1814,6 +1814,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       stream.error.listen((String event) {
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
+          // iOS 上可以在「文件」App 里删掉缓存。画面文件没了就说明原因，
+          // 少了别的文件（例如声音）仍能播放，不提示
+          if (!File(dataSource.videoSource).existsSync()) {
+            SmartDialog.showToast('缓存的视频文件不存在，可能已被删除');
+          }
           return;
         }
         if (isLive) {

@@ -70,13 +70,47 @@ void main() {
     }
   });
 
-  testWidgets('竖屏滚到评论后转横屏，正文停在末尾，不超出', (tester) async {
+  testWidgets(
+    '竖屏滚到评论后转横屏，正文立刻停在末尾，不从空白处弹回来',
+    (tester) async {
+      await open(tester, unfoldedPortrait);
+      body(tester).jumpTo(3000);
+      await tester.pumpAndSettle();
+
+      tester.setSize(unfoldedLandscape);
+      await tester.pump();
+      expect(body(tester).extentAfter, 0);
+      expect(body(tester).outOfRange, isFalse);
+      final offset = body(tester).pixels;
+      await tester.pumpAndSettle();
+      expect(body(tester).pixels, offset);
+    },
+    variant: const TargetPlatformVariant({.iOS, .android}),
+  );
+
+  testWidgets('竖屏滚到评论后被别的页面盖住，转横屏再返回，正文立刻停在末尾', (tester) async {
     await open(tester, unfoldedPortrait);
     body(tester).jumpTo(3000);
     await tester.pumpAndSettle();
+    final offset = body(tester).pixels;
+
+    Get.toNamed('/other');
+    await tester.pumpAndSettle();
+    // 盖住时转了一圈，位置不变
     await tester.changeSize(unfoldedLandscape);
+    await tester.changeSize(unfoldedPortrait);
+    Get.back();
+    await tester.pumpAndSettle();
+    expect(body(tester).pixels, offset);
+
+    Get.toNamed('/other');
+    await tester.pumpAndSettle();
+    await tester.changeSize(unfoldedLandscape);
+    Get.back();
+    await tester.pump();
     expect(body(tester).extentAfter, 0);
     expect(body(tester).outOfRange, isFalse);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('横屏右栏的评论，合上再展开后回到原来的位置', (tester) async {

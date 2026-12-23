@@ -65,6 +65,34 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
   /// 竖屏唯一的列表和横屏的左栏。两种布局外层不同，用同一个 key 整个搬过去，
   /// 开合、旋转时滚动位置和歌曲卡片的状态都不丢
   final _bodyKey = GlobalKey();
+  ScrollableState? _bodyScrollable;
+  bool? _wasPortrait;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_wasPortrait == true && !isPortrait) {
+      _clampBody();
+    }
+    _wasPortrait = isPortrait;
+  }
+
+  /// 竖屏滚到评论后转横屏，左栏只剩正文，位置超出了末尾。搬过来的列表第一次
+  /// 排版时不会自己截断，而是从空白处慢慢弹回来，所以直接跳到末尾
+  void _clampBody() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!TickerMode.getValuesNotifier(context).value.enabled) {
+        // 被别的页面盖住，这时可能又转回竖屏，等露出来再截断
+        _clampBody();
+        return;
+      }
+      final position = _bodyScrollable?.position;
+      if (position != null && position.pixels > position.maxScrollExtent) {
+        position.jumpTo(position.maxScrollExtent);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -125,7 +153,12 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
         final card = SliverToBoxWithOffsetAdapter(
           offset: 45,
           onVisibilityChanged: controller.showTitle.call,
-          child: _buildCard(response),
+          child: Builder(
+            builder: (context) {
+              _bodyScrollable = Scrollable.maybeOf(context);
+              return _buildCard(response);
+            },
+          ),
         );
         final Widget child;
         if (isPortrait) {

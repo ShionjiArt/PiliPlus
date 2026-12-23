@@ -48,7 +48,7 @@ Future<void> applyCdnSelectResult(
 }
 
 /// 保存 CDN 选择的唯一入口，返回给用户看的提示。自定义节点的保存和清除都交给
-/// [VideoUtils.applyCustomCDNSelection]（选 Akamai 节点时它会改成内置的 Akamai
+/// [VideoUtils.applyCustomCDNSelection]（选到内置选项的域名时它会改用那个内置
 /// 选项），这里只负责内置 CDN 选项。
 Future<String> saveCdnSelectResult(CdnSelectResult result) async {
   switch (result) {
@@ -59,8 +59,8 @@ Future<String> saveCdnSelectResult(CdnSelectResult result) async {
       return '已设置为 ${service.desc}';
     case CdnCustomResult(:final host):
       await VideoUtils.applyCustomCDNSelection(host);
-      if (VideoUtils.isAkamaiHost(host)) {
-        return '已改用内置的 ${CDNService.akamai.desc}';
+      if (VideoUtils.builtinServiceOf(host) case final service?) {
+        return '已改用内置的 ${service.desc}';
       }
       return '已设置节点：${CdnNodeStore.labelOf(host) ?? host}';
     case CdnClearCustomResult():
@@ -641,8 +641,8 @@ class _CdnInputDialogState extends State<_CdnInputDialog> {
 
   /// 输入可用时，说明实际会用哪个节点
   String _describe(String input, String host) {
-    if (VideoUtils.isAkamaiHost(host)) {
-      return '这是 Akamai 节点，会改用内置的 Akamai 选项';
+    if (VideoUtils.builtinServiceOf(host) case final service?) {
+      return '会改用内置选项：${service.desc}';
     }
     if (CdnNodeStore.labelOf(host) case final label?) {
       return '节点：$label';

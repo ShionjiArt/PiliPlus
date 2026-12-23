@@ -157,6 +157,11 @@ void main() {
     await tester.pump();
     expect(_confirmOf(tester), isNotNull);
     expect(find.textContaining('Akamai'), findsWidgets);
+
+    // 示例里的 ali 就是内置选项
+    await tester.enterText(find.byType(TextField), CDNService.ali.host!);
+    await tester.pump();
+    expect(find.text('会改用内置选项：${CDNService.ali.desc}'), findsOneWidget);
   });
 
   testWidgets('手动输入：打字途中只提示一定不对的字符', (tester) async {
@@ -226,6 +231,7 @@ void main() {
       ),
     );
     expect(row.selected, isTrue);
+    expect(find.text('${CDNService.cosov.desc}（内置选项）'), findsOneWidget);
     expect(
       tester
           .widgetList<M3eOptionItem>(find.byType(M3eOptionItem))
@@ -269,16 +275,20 @@ void main() {
       expect(VideoUtils.cdnService, CDNService.ali);
     });
 
-    test('Akamai 节点改成内置的 Akamai 选项', () async {
-      await VideoUtils.applyCustomCDNSelection(_node);
-      await VideoUtils.applyCustomCDNSelection(VideoUtils.akamaiHost);
-      expect(VideoUtils.cdnService, CDNService.akamai);
-      expect(VideoUtils.customCDNUrl, isNull);
-      expect(
-        GStorage.setting.get(SettingBoxKey.CDNService),
-        CDNService.akamai.name,
-      );
-      expect(hasStoredNode(), isFalse);
+    test('内置选项的域名改用那个内置选项', () async {
+      for (final service in CDNService.values) {
+        final host = service.host;
+        if (host == null) continue;
+        await VideoUtils.applyCustomCDNSelection(_node);
+        await VideoUtils.applyCustomCDNSelection('https://$host/upgcxcode/1');
+        expect(VideoUtils.cdnService, service);
+        expect(VideoUtils.customCDNUrl, isNull);
+        expect(
+          GStorage.setting.get(SettingBoxKey.CDNService),
+          service.name,
+        );
+        expect(hasStoredNode(), isFalse);
+      }
     });
 
     test('选内置 CDN 会清掉自定义节点', () async {
@@ -293,15 +303,15 @@ void main() {
       expect(hasStoredNode(), isFalse);
     });
 
-    test('从列表选 Akamai 节点提示改用内置选项', () async {
-      expect(
-        await saveCdnSelectResult(
-          const CdnCustomResult(VideoUtils.akamaiHost),
-        ),
-        contains('内置'),
-      );
-      expect(VideoUtils.cdnService, CDNService.akamai);
-      expect(hasStoredNode(), isFalse);
+    test('从列表选内置选项的域名时提示改用内置选项', () async {
+      for (final service in [CDNService.ali, CDNService.akamai]) {
+        expect(
+          await saveCdnSelectResult(CdnCustomResult(service.host!)),
+          '已改用内置的 ${service.desc}',
+        );
+        expect(VideoUtils.cdnService, service);
+        expect(hasStoredNode(), isFalse);
+      }
     });
 
     test('不合法的输入不改动设置', () async {
@@ -316,17 +326,19 @@ void main() {
       expect(VideoUtils.cdnService, CDNService.ali);
     });
 
-    test('启动时把存成自定义节点的 Akamai 改成内置选项', () async {
-      await GStorage.setting.put(
-        SettingBoxKey.customCDNUrl,
-        'UPOS-HZ-MirrorAkam.Akamaized.net',
-      );
-      VideoUtils.customCDNUrl = Pref.customCDNUrl;
-      await VideoUtils.migrateStoredAkamaiNode();
-      expect(VideoUtils.cdnService, CDNService.akamai);
-      expect(VideoUtils.customCDNUrl, isNull);
-      expect(VideoUtils.effectiveCdnDesc(), CDNService.akamai.desc);
-      expect(hasStoredNode(), isFalse);
+    test('启动时把存成自定义节点的内置域名改成内置选项', () async {
+      for (final (stored, service) in [
+        ('UPOS-HZ-MirrorAkam.Akamaized.net', CDNService.akamai),
+        ('upos-sz-mirrorcosov.bilivideo.com', CDNService.cosov),
+      ]) {
+        await GStorage.setting.put(SettingBoxKey.customCDNUrl, stored);
+        VideoUtils.customCDNUrl = Pref.customCDNUrl;
+        await VideoUtils.migrateStoredAkamaiNode();
+        expect(VideoUtils.cdnService, service);
+        expect(VideoUtils.customCDNUrl, isNull);
+        expect(VideoUtils.effectiveCdnDesc(), service.desc);
+        expect(hasStoredNode(), isFalse);
+      }
     });
 
     test('启动时其他节点保持不变', () async {

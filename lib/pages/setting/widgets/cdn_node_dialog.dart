@@ -313,16 +313,18 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                   itemCount: hosts.length,
                   itemBuilder: (context, index) {
                     final host = hosts[index];
-                    final isAkamai =
-                        !widget.isLive && VideoUtils.isAkamaiHost(host);
+                    // 选了会改用内置选项；直播没有内置选项
+                    final isBuiltin =
+                        !widget.isLive &&
+                        VideoUtils.builtinServiceOf(host) != null;
                     return M3eOptionItem(
                       selected: host == currentHost,
                       selectionControl: true,
                       title: Text(
-                        isAkamai
-                            ? 'Akamai（使用内置选项）'
+                        isBuiltin
+                            ? '${CdnNodeStore.nodeTitleOf(host)}（内置选项）'
                             : CdnNodeStore.nodeTitleOf(host),
-                        maxLines: 1,
+                        maxLines: isBuiltin ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(

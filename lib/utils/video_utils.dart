@@ -12,6 +12,7 @@ import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
 (String userAgent, String? referer) playerHeaders(bool grpc) {
@@ -34,6 +35,11 @@ abstract final class VideoUtils {
   static const String akamaiHost = 'upos-hz-mirrorakam.akamaized.net';
 
   static bool isAkamaiHost(String host) => host.toLowerCase() == akamaiHost;
+
+  /// 节点表里有十几个域名就是内置选项（ali、cos、Akamai 等）。是内置选项的域名时
+  /// 返回那个选项，否则返回 null。[host] 要先用 [normalizeCustomCDNHost] 整理过。
+  static CDNService? builtinServiceOf(String host) =>
+      CDNService.values.firstWhereOrNull((e) => e.host == host);
 
   static const _proxyTf = 'proxy-tf-all-ws.bilivideo.com';
 
@@ -147,7 +153,7 @@ abstract final class VideoUtils {
 
   /// 保存 CDN 节点选择的唯一入口：写存储并更新静态变量。
   /// - null：清除自定义节点；
-  /// - Akamai 节点：改用内置的 Akamai 选项（走带 Akamai 签名的地址），清除自定义节点；
+  /// - 内置选项的域名（ali、cos、Akamai 等）：改用那个内置选项，清除自定义节点；
   /// - 其他：设为自定义节点。不合法的输入不做任何改动（调用前请先用
   ///   [customCDNHostError] 检查）。
   static Future<void> applyCustomCDNSelection(String? host) async {
@@ -162,14 +168,11 @@ abstract final class VideoUtils {
       assert(false, 'invalid custom CDN host: $host');
       return;
     }
-    if (isAkamaiHost(normalized)) {
-      cdnService = CDNService.akamai;
+    if (builtinServiceOf(normalized) case final service?) {
+      cdnService = service;
       customCDNUrl = null;
       _resetCustomHostCache();
-      await GStorage.setting.put(
-        SettingBoxKey.CDNService,
-        CDNService.akamai.name,
-      );
+      await GStorage.setting.put(SettingBoxKey.CDNService, service.name);
       await GStorage.setting.delete(SettingBoxKey.customCDNUrl);
       return;
     }
@@ -178,11 +181,11 @@ abstract final class VideoUtils {
     await GStorage.setting.put(SettingBoxKey.customCDNUrl, normalized);
   }
 
-  /// 启动时调用：早期测试包或导入的设置里，Akamai 节点可能被存成了自定义节点。
-  /// 改成内置的 Akamai 选项，界面显示和实际播放就只有一种表示。
+  /// 启动时调用：旧版本或导入的设置里，内置选项的域名（不只是 Akamai）可能被存成了
+  /// 自定义节点。改成对应的内置选项，界面显示和实际播放就只有一种表示。
   static Future<void> migrateStoredAkamaiNode() async {
     final host = normalizeCustomCDNHost(Pref.customCDNUrl);
-    if (host != null && isAkamaiHost(host)) {
+    if (host != null && builtinServiceOf(host) != null) {
       await applyCustomCDNSelection(host);
     }
   }

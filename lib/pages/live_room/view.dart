@@ -7,6 +7,7 @@ import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart';
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
+import 'package:PiliPlus/common/widgets/keep_alive_wrapper.dart';
 import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/rail_page_view.dart';
 import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
@@ -744,6 +745,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   ];
 
   Widget _buildChatWidget({bool isPP = false}) {
+    final chat = LiveRoomChatPanel(
+      isPP: isPP,
+      liveRoomController: liveController,
+    );
+    if (!liveController.showSuperChat) return chat;
     // 左右切换时内容从竖状态栏（iPhone Duo）下面滑过
     return RailPageView(
       controller: liveController.pageController,
@@ -752,10 +758,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       horizontalDragGestureRecognizer:
           CustomHorizontalDragGestureRecognizer.new,
       children: [
-        LiveRoomChatPanel(
-          isPP: isPP,
-          liveRoomController: liveController,
-        ),
+        KeepAliveWrapper(child: chat),
         SuperChatPanel(controller: liveController),
       ],
     );
@@ -840,6 +843,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         ),
       ),
     );
+    // 指示当前是聊天还是醒目留言，关闭醒目留言时没有第二页
+    if (!liveController.showSuperChat) return child;
     return Stack(
       clipBehavior: .none,
       children: [

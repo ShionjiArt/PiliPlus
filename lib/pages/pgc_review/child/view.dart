@@ -9,6 +9,7 @@ import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/common/widgets/selection_text.dart';
 import 'package:PiliPlus/common/widgets/sliver/sliver_floating_header.dart';
+import 'package:PiliPlus/common/widgets/view_insets_safe_area.dart';
 import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
@@ -20,6 +21,7 @@ import 'package:PiliPlus/pages/pgc_review/post/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
+import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -137,19 +139,26 @@ class _PgcReviewChildPageState extends State<PgcReviewChildPage>
               child: const Text('编辑', style: TextStyle(fontSize: 14)),
               onPressed: () {
                 Get.back();
-                showModalBottomSheet(
+                // 和「写短评」（pgc_review/view.dart）同一套写法
+                IOSNativeTabBar.showSheet(
                   context: context,
-                  useSafeArea: true,
                   isScrollControlled: true,
-                  builder: (context) {
-                    return PgcReviewPostPanel(
-                      name: widget.name,
-                      mediaId: widget.mediaId,
-                      reviewId: item.reviewId,
-                      content: item.content,
-                      score: item.score,
-                    );
-                  },
+                  builder: (context) => ViewInsetsSafeArea(
+                    child: MediaQuery.removeViewInsets(
+                      context: context,
+                      removeBottom: true,
+                      child: SingleChildScrollView(
+                        reverse: true,
+                        child: PgcReviewPostPanel(
+                          name: widget.name,
+                          mediaId: widget.mediaId,
+                          reviewId: item.reviewId,
+                          content: item.content,
+                          score: item.score,
+                        ),
+                      ),
+                    ),
+                  ),
                 );
               },
             ),

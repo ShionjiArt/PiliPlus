@@ -1,3 +1,5 @@
+import 'package:collection/collection.dart' show IterableExtension;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
 /// Tracks the pages on the root navigator for the native vertical bar
@@ -21,7 +23,34 @@ class NativeNavigationObserver extends NavigatorObserver {
 
   Route<dynamic>? get topRoute => _routes.isEmpty ? null : _routes.last;
 
+  final _topOpaquePage = ValueNotifier<Route<dynamic>?>(null);
+
+  /// The top page that covers everything below it. Unlike [topRoute] it skips
+  /// see-through pages (the image viewer), so the page seen through them still
+  /// counts as on top.
+  ValueListenable<Route<dynamic>?> get topOpaquePage => _topOpaquePage;
+
+  /// The page that contains [context], or null if it is not in a tracked page.
+  ///
+  /// [ModalRoute.of] would also make [context] depend on the route's status
+  /// and rebuild the whole page whenever a popup opens or closes over it.
+  Route<dynamic>? pageOf(BuildContext context) {
+    final pages = {
+      for (final route in _routes)
+        if (route is ModalRoute) ?route.subtreeContext: route,
+    };
+    Route<dynamic>? page;
+    context.visitAncestorElements((element) {
+      page = pages[element];
+      return page == null;
+    });
+    return page;
+  }
+
   void _notify() {
+    _topOpaquePage.value = _routes.lastWhereOrNull(
+      (route) => route is PageRoute && route.opaque,
+    );
     onCanGoBackChanged(canGoBack);
     onTopRouteChanged?.call(topRoute);
   }

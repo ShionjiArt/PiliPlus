@@ -22,6 +22,7 @@ import 'package:PiliPlus/models/common/image_type.dart';
 import 'package:PiliPlus/models_new/music/bgm_detail.dart';
 import 'package:PiliPlus/pages/common/dyn/common_dyn_page.dart';
 import 'package:PiliPlus/pages/common/dyn/dyn_layout.dart';
+import 'package:PiliPlus/pages/common/dyn/reply_storage_mixin.dart';
 import 'package:PiliPlus/pages/music/controller.dart';
 import 'package:PiliPlus/pages/music/video/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -49,7 +50,8 @@ class MusicDetailPage extends StatefulWidget {
   State<MusicDetailPage> createState() => _MusicDetailPageState();
 }
 
-class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
+class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage>
+    with ReplyStorageMixin {
   @override
   final MusicDetailController controller = Get.putOrFind(
     MusicDetailController.new,
@@ -61,6 +63,38 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
 
   /// 顶栏是否浮在内容上面，见 [build]
   bool _floatingAppBar = false;
+
+  /// 竖屏唯一的列表和横屏的左栏。两种布局外层不同，用同一个 key 整个搬过去，
+  /// 开合、旋转时滚动位置和歌曲卡片的状态都不丢
+  final _bodyKey = GlobalKey();
+  ScrollableState? _bodyScrollable;
+  bool? _wasPortrait;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_wasPortrait == true && !isPortrait) {
+      _clampBody();
+    }
+    _wasPortrait = isPortrait;
+  }
+
+  /// 竖屏滚到评论后转横屏，左栏只剩正文，位置超出了末尾。搬过来的列表第一次
+  /// 排版时不会自己截断，而是从空白处慢慢弹回来，所以直接跳到末尾
+  void _clampBody() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!TickerMode.getValuesNotifier(context).value.enabled) {
+        // 被别的页面盖住，这时可能又转回竖屏，等露出来再截断
+        _clampBody();
+        return;
+      }
+      final position = _bodyScrollable?.position;
+      if (position != null && position.pixels > position.maxScrollExtent) {
+        position.jumpTo(position.maxScrollExtent);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -117,19 +151,27 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
   Widget _buildBody() => Obx(() {
     switch (controller.infoState.value) {
       case Success(:final response):
+        // 横竖屏共用。它不会更新 onVisibilityChanged，所以两边要传一样的
+        final card = SliverToBoxWithOffsetAdapter(
+          offset: 45,
+          onVisibilityChanged: controller.showTitle.call,
+          child: Builder(
+            builder: (context) {
+              _bodyScrollable = Scrollable.maybeOf(context);
+              return _buildCard(response);
+            },
+          ),
+        );
         final Widget child;
         if (isPortrait) {
           child = refreshIndicator(
             onRefresh: controller.onRefresh,
             child: DynLayout(
               left: CustomScrollView(
+                key: _bodyKey,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
-                  SliverToBoxWithOffsetAdapter(
-                    offset: 45,
-                    onVisibilityChanged: controller.showTitle.call,
-                    child: _buildCard(response),
-                  ),
+                  card,
                   SliverToBoxAdapter(child: _buildChart(response)),
                   // 一直保留，不浮动时高度为 0，免得开合时列表的结构变化
                   SliverPinnedGap(
@@ -144,9 +186,10 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
         } else {
           child = DynLayout(
             left: CustomScrollView(
+              key: _bodyKey,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                SliverToBoxAdapter(child: _buildCard(response)),
+                card,
                 SliverToBoxAdapter(child: _buildChart(response)),
                 const ViewSliverSafeArea.bottom(),
               ],
@@ -155,6 +198,7 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
               body: refreshIndicator(
                 onRefresh: controller.onRefresh,
                 child: CustomScrollView(
+                  key: replyStorageKey,
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     buildReplyHeader(),

@@ -10,6 +10,7 @@ import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/file_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
+import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/permission_handler.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -57,18 +58,22 @@ abstract final class ImageUtils {
     if (status == PermissionStatus.denied ||
         status == PermissionStatus.permanentlyDenied) {
       SmartDialog.show(
-        builder: (context) => AlertDialog(
-          title: const Text('提示'),
-          content: const Text('存储权限未授权'),
-          actions: [
-            TextButton(
-              onPressed: () {
-                SmartDialog.dismiss();
-                openAppSettings();
-              },
-              child: const Text('去授权'),
-            ),
-          ],
+        // SmartDialog 不经过 DialogRoute，自己让开 iPhone Duo 的竖状态栏
+        builder: (context) => IOSNativeTabBar.dialogSafeArea(
+          context,
+          AlertDialog(
+            title: const Text('提示'),
+            content: const Text('存储权限未授权'),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  SmartDialog.dismiss();
+                  openAppSettings();
+                },
+                child: const Text('去授权'),
+              ),
+            ],
+          ),
         ),
       );
       return false;

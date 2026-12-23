@@ -129,6 +129,11 @@
 		<array>
 			<string>audio</string>
 		</array>
+		<!-- 在「文件」App 里显示 Documents，离线缓存放在其中的 download 目录 -->
+		<key>UIFileSharingEnabled</key>
+		<true/>
+		<key>LSSupportsOpeningDocumentsInPlace</key>
+		<true/>
 		<key>UIStatusBarHidden</key>
 		<false/>
 		<key>NSLocalNetworkUsageDescription</key>

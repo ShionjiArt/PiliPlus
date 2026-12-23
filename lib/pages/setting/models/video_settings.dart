@@ -4,7 +4,6 @@ import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
-import 'package:PiliPlus/pages/setting/widgets/cdn_node_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/cdn_select_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/ordered_multi_select_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
@@ -140,7 +139,7 @@ List<SettingsModel> get videoSettings => [
   NormalModel(
     title: '直播 CDN 设置',
     leading: const Icon(MdiIcons.cloudPlusOutline),
-    getSubtitle: () => '当前使用：${Pref.liveCdnUrl ?? "默认"}',
+    getSubtitle: () => '当前使用：${VideoUtils.liveCdnDesc()}',
     onTap: _showLiveCDNDialog,
   ),
   const SwitchModel(
@@ -284,68 +283,13 @@ Future<void> _showLiveCDNDialog(
   BuildContext context,
   VoidCallback setState,
 ) async {
-  String host = Pref.liveCdnUrl ?? '';
-  String? res = await showDialog<String>(
+  final res = await showDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('输入CDN host'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextFormField(
-            initialValue: host,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            enableSuggestions: false,
-            // 关掉「智能标点」，否则节点里的 `--` 会被换成破折号
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            onChanged: (value) => host = value,
-          ),
-          const SizedBox(height: 4),
-          TextButton.icon(
-            icon: const Icon(Icons.travel_explore_outlined, size: 18),
-            label: const Text('从节点列表选择'),
-            onPressed: () async {
-              final node = await showDialog<String>(
-                context: context,
-                builder: (context) => const CdnNodeDialog(isLive: true),
-              );
-              if (node != null && context.mounted) {
-                Navigator.pop(context, node);
-              }
-            },
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: Get.back,
-          child: Text(
-            '取消',
-            style: TextStyle(color: ColorScheme.of(context).outline),
-          ),
-        ),
-        TextButton(
-          onPressed: () => Get.back(result: host),
-          child: const Text('确定'),
-        ),
-      ],
-    ),
+    builder: (context) =>
+        CdnInputDialog(isLive: true, initialValue: VideoUtils.liveCdnUrl),
   );
   if (res != null) {
-    if (res.isEmpty) {
-      res = null;
-      await GStorage.setting.delete(SettingBoxKey.liveCdnUrl);
-    } else {
-      if (!res.startsWith('http')) {
-        res = 'https://$res';
-      }
-      await GStorage.setting.put(SettingBoxKey.liveCdnUrl, res);
-    }
-    VideoUtils.liveCdnUrl = res;
+    await VideoUtils.applyLiveCdnUrl(res);
     setState();
   }
 }

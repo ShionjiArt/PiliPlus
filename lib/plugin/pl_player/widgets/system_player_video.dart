@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +19,8 @@ class SystemPlayerVideo extends StatefulWidget {
 
   final SystemPlayer player;
 
-  /// Video size known before AVPlayer reports one.
+  /// Video size known before AVPlayer reports one. Not positive when unknown,
+  /// e.g. for old downloads.
   final int? width;
   final int? height;
 
@@ -31,8 +33,8 @@ class SystemPlayerVideo extends StatefulWidget {
 
 class _SystemPlayerVideoState extends State<SystemPlayerVideo> {
   StreamSubscription<(int, int)>? _subscription;
-  late int _width = widget.width ?? 16;
-  late int _height = widget.height ?? 9;
+  late int _width;
+  late int _height;
 
   @override
   void initState() {
@@ -50,6 +52,11 @@ class _SystemPlayerVideoState extends State<SystemPlayerVideo> {
   }
 
   void _listen() {
+    final (width, height) =
+        widget.player.lastSize ?? (widget.width ?? 0, widget.height ?? 0);
+    final known = width > 0 && height > 0;
+    _width = known ? width : 16;
+    _height = known ? height : 9;
     _subscription = widget.player.size.listen((size) {
       final (width, height) = size;
       if (width > 0 && height > 0 && (width != _width || height != _height)) {
@@ -69,6 +76,7 @@ class _SystemPlayerVideoState extends State<SystemPlayerVideo> {
 
   @override
   Widget build(BuildContext context) {
+    final player = widget.player;
     final height = _height.toDouble();
     final width = widget.aspectRatio == null
         ? _width.toDouble()
@@ -84,10 +92,12 @@ class _SystemPlayerVideoState extends State<SystemPlayerVideo> {
         child: IgnorePointer(
           child: UiKitView(
             // A new native view per player, so it attaches to the right AVPlayer.
-            key: ValueKey(widget.player.id),
+            key: ValueKey(player.id),
             viewType: SystemPlayer.viewType,
-            creationParams: {'id': widget.player.id},
+            creationParams: {'id': player.id},
             creationParamsCodec: const StandardMessageCodec(),
+            onPlatformViewCreated: (_) =>
+                PlPlayerController.instance?.onSystemViewCreated(player),
           ),
         ),
       ),

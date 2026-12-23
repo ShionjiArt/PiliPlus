@@ -184,7 +184,10 @@ class MineController extends GetxController with AccountMixin {
           );
           return ColoredBox(
             color: theme.colorScheme.secondaryContainer,
-            child: ViewSafeArea.bottom(
+            child: ViewSafeArea.only(
+              left: true,
+              right: true,
+              bottom: true,
               minTop: 15,
               minLeft: 20,
               minRight: 20,
@@ -256,7 +259,10 @@ class MineController extends GetxController with AccountMixin {
           final theme = Theme.of(context);
           return ColoredBox(
             color: theme.colorScheme.secondaryContainer,
-            child: ViewSafeArea.bottom(
+            child: ViewSafeArea.only(
+              left: true,
+              right: true,
+              bottom: true,
               minTop: 15,
               minLeft: 20,
               minRight: 20,

@@ -44,6 +44,27 @@ abstract final class IOSNativeTabBar {
   /// 保留的状态栏区域。其他时候为 null
   static final topBarRegion = ValueNotifier<TopBarRegion?>(null);
 
+  /// 原生层最近一次发来的 [topBarRegion]（原生 pt），和换算它时的界面缩放
+  static Object? _nativeTopBarRegion;
+  static double? _topBarRegionScale;
+
+  /// 收到原生层发来的 [topBarRegion]
+  @visibleForTesting
+  static void setTopBarRegion(Object? value) {
+    _nativeTopBarRegion = value;
+    _topBarRegionScale = Pref.uiScale;
+    topBarRegion.value = TopBarRegion.fromMap(value);
+  }
+
+  /// 界面缩放变成 [scale] 时重新换算 [topBarRegion]：原生层只在原生 pt 变化时
+  /// 才重发，改缩放不会触发。在 build 中调用，所以等这一帧结束再改
+  static void _syncTopBarRegionScale(double scale) {
+    if (_nativeTopBarRegion == null || scale == _topBarRegionScale) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => setTopBarRegion(_nativeTopBarRegion),
+    );
+  }
+
   /// 侧边安全区达到这个宽度（原生 pt）时就是竖状态栏，和 SceneDelegate 的
   /// 判断一致；普通 iPhone 横屏时灵动岛那一侧最多约 62pt
   static const double verticalBarMinInset = 72;
@@ -57,7 +78,7 @@ abstract final class IOSNativeTabBar {
         case 'safeArea':
           _setSafeArea(call.arguments);
         case 'topBarRegion':
-          topBarRegion.value = TopBarRegion.fromMap(call.arguments);
+          setTopBarRegion(call.arguments);
         case 'verticalBarHidden':
           verticalBarHidden.value = call.arguments as bool;
         case 'back':
@@ -82,9 +103,7 @@ abstract final class IOSNativeTabBar {
     });
     try {
       _setSafeArea(await _channel.invokeMethod('getSafeArea'));
-      topBarRegion.value = TopBarRegion.fromMap(
-        await _channel.invokeMethod('getTopBarRegion'),
-      );
+      setTopBarRegion(await _channel.invokeMethod('getTopBarRegion'));
       // 原生层在 Flutter 准备好之前可能已经发过通知
       backAvailable.value =
           await _channel.invokeMethod<bool>('getBackAvailable') ?? false;
@@ -168,8 +187,9 @@ abstract final class IOSNativeTabBar {
   /// 存在（摄像头在其中），页面内容可以忽略它铺满
   static final verticalBarHidden = ValueNotifier(false);
 
-  /// 底部弹窗的 `useSafeArea`。竖状态栏隐藏时（视频页）弹窗和页面内容一样
-  /// 铺满竖状态栏的位置，不再按它的安全区在一侧留出空白
+  /// 底部弹窗是否让开安全区。竖状态栏隐藏时（视频页）弹窗和页面内容一样
+  /// 铺满竖状态栏的位置，不再按它的安全区在一侧留出空白。只是这一刻的值，
+  /// 开合时会变；要跟着变的弹窗用 [showSheet]
   static bool get sheetUseSafeArea => !verticalBarHidden.value;
 
   /// 去掉 [child] 看到的左右安全区。
@@ -199,22 +219,82 @@ abstract final class IOSNativeTabBar {
     child: child,
   );
 
-  /// [showModalBottomSheet]，`useSafeArea` 用 [sheetUseSafeArea]，弹窗内容看到的
-  /// 左右安全区和弹窗自己让开的一致（见 [removeSideInsets]）
+  /// [showModalBottomSheet]，默认值都一样，只是让开安全区与否跟着
+  /// [sheetUseSafeArea] 变（见 [_SheetRoute]），弹窗内容看到的左右安全区和弹窗
+  /// 自己让开的一致（见 [removeSideInsets]）
   static Future<T?> showSheet<T>({
     required BuildContext context,
     required WidgetBuilder builder,
     bool isScrollControlled = false,
     bool enableDrag = true,
     BoxConstraints? constraints,
-  }) => showModalBottomSheet<T>(
-    context: context,
-    useSafeArea: sheetUseSafeArea,
-    isScrollControlled: isScrollControlled,
-    enableDrag: enableDrag,
-    constraints: constraints,
-    builder: (context) => removeSideInsets(context, Builder(builder: builder)),
+  }) {
+    final navigator = Navigator.of(context);
+    final localizations = MaterialLocalizations.of(context);
+    final theme = Theme.of(context);
+    return navigator.push(
+      _SheetRoute<T>(
+        builder: (context) =>
+            removeSideInsets(context, Builder(builder: builder)),
+        capturedThemes: InheritedTheme.capture(
+          from: context,
+          to: navigator.context,
+        ),
+        isScrollControlled: isScrollControlled,
+        barrierLabel: localizations.scrimLabel,
+        barrierOnTapHint: localizations.scrimOnTapHint(
+          localizations.bottomSheetLabel,
+        ),
+        constraints: constraints,
+        modalBarrierColor:
+            theme.bottomSheetTheme.modalBarrierColor ??
+            (theme.useMaterial3
+                ? theme.colorScheme.scrim.withValues(alpha: 0.32)
+                : Colors.black54),
+        enableDrag: enableDrag,
+      ),
+    );
+  }
+
+  /// [_SheetRoute] 的安全区。竖状态栏显示时和 `useSafeArea: true` 一样让开
+  /// 上、左、右，隐藏时和 `useSafeArea: false` 一样铺满，但拉到最高也不盖住
+  /// 摄像头那一行（见 [sheetCameraInset]）；只改参数，不改组件结构，弹窗内容
+  /// 不会重建
+  static Widget _sheetSafeArea(Widget sheet) => ValueListenableBuilder<bool>(
+    valueListenable: verticalBarHidden,
+    builder: (context, _, sheet) {
+      final avoid = sheetUseSafeArea;
+      return SafeArea(
+        top: avoid,
+        left: avoid,
+        right: avoid,
+        bottom: false,
+        minimum: EdgeInsets.only(top: sheetCameraInset(context)),
+        child: sheet!,
+      );
+    },
+    child: sheet,
   );
+
+  /// [showSheet] 的弹窗在竖状态栏隐藏时顶部要让出的高度，其他时候为 0。合上
+  /// 竖屏时摄像头在屏幕右上角（距顶边约 29–66pt），原生层给的顶部安全区却是
+  /// 0，拉到全高的弹窗右上角的按钮会落到摄像头下面，所以留出
+  /// [verticalBarMinInset]。合上横屏时摄像头不在顶部，展开的内屏没有摄像头，
+  /// 都不用留。[verticalBarHidden] 变化时要重新读
+  static double sheetCameraInset(BuildContext context) {
+    // 展开与否只看窗口的实际尺寸，读 sizeOf 让开合、旋转时重新判断
+    final size = MediaQuery.sizeOf(context);
+    if (sheetUseSafeArea ||
+        size.width >= size.height ||
+        IOSFoldableHelper.isUnfolded) {
+      return 0;
+    }
+    // 原生 pt 换算成界面缩放后的逻辑像素
+    final uiScale =
+        MediaQuery.devicePixelRatioOf(context) /
+        View.of(context).devicePixelRatio;
+    return verticalBarMinInset / uiScale;
+  }
 
   /// 对话框的安全区，替换 [DialogRoute] 默认的 [SafeArea]（见
   /// `lib/scripts/material/dialog_safe_area.patch`）。
@@ -277,27 +357,34 @@ abstract final class IOSNativeTabBar {
         );
   }
 
-  static final _verticalBarOwner = VerticalBarOwner(
-    onChanged: (hides) =>
-        setHidesVerticalBar(hides, statusBar: hides && _ownerHidesStatusBar),
+  static final VerticalBarOwner _verticalBarOwner = VerticalBarOwner(
+    onChanged: (hides) => setHidesVerticalBar(
+      hides,
+      statusBar: _verticalBarOwner.hidesStatusBar,
+    ),
     schedule: (callback) {
       WidgetsBinding.instance.addPostFrameCallback((_) => callback());
       WidgetsBinding.instance.ensureVisualUpdate();
     },
+    topPage: navigationObserver.topOpaquePage,
   );
 
-  /// 最后接管竖状态栏的页面是否还要隐藏顶部的状态栏
-  static bool _ownerHidesStatusBar = false;
-
   /// [page] 在最上层、要隐藏竖状态栏时调用（视频页），见 [VerticalBarOwner]。
-  /// [statusBar] 同 [setHidesVerticalBar]
-  static void claimVerticalBar(Object page, {bool statusBar = false}) {
-    _ownerHidesStatusBar = statusBar;
-    _verticalBarOwner.claim(page);
-  }
+  /// [statusBar] 同 [setHidesVerticalBar]。
+  ///
+  /// [page] 是 [State] 时只在它所在的页面处于最上层期间生效：从它的弹窗里打开
+  /// 别的页面时恢复显示，回来后自动再隐藏
+  static void claimVerticalBar(Object page, {bool statusBar = false}) =>
+      _verticalBarOwner.claim(
+        page,
+        route: page is State && page.mounted
+            ? navigationObserver.pageOf(page.context)
+            : null,
+        statusBar: statusBar,
+      );
 
-  /// [page] 被弹出、被盖住或销毁时调用。只有它仍在隐藏竖状态栏、且这一帧之后
-  /// 没有别的页面接着隐藏时，才恢复显示（顶部的状态栏也一起恢复）
+  /// [page] 被弹出、被盖住或销毁时调用。这一帧之后没有别的页面接着隐藏时，
+  /// 才恢复显示（顶部的状态栏也一起恢复）
   static void releaseVerticalBar(Object page) =>
       _verticalBarOwner.release(page);
 
@@ -343,8 +430,10 @@ abstract final class IOSNativeTabBar {
         ?.notifier
         ?.value;
     if (region == null) return null;
+    // 展开与否按实际尺寸判断；MediaQuery 的尺寸已除以界面缩放，只用来比较
+    // 横竖，读它也让开合、旋转时重新判断
     final size = MediaQuery.sizeOf(context);
-    if (size.height <= size.width || size.shortestSide < 600) return null;
+    if (size.height <= size.width || !IOSFoldableHelper.isUnfolded) return null;
     // 顶部安全区已被外层用掉（不在屏幕顶边），或状态栏已隐藏
     if (MediaQuery.paddingOf(context).top < region.height - 0.5) return null;
     return EdgeInsets.only(
@@ -434,15 +523,54 @@ abstract final class IOSNativeTabBar {
   );
 }
 
+/// [IOSNativeTabBar.showSheet] 的路由。`useSafeArea` 是构造参数，打开之后不会
+/// 变；而弹窗开着时开合，视频页的竖状态栏会在“没有”和“隐藏”之间切换，所以在
+/// 外面自己留安全区
+class _SheetRoute<T> extends ModalBottomSheetRoute<T> {
+  _SheetRoute({
+    required super.builder,
+    required super.capturedThemes,
+    required super.isScrollControlled,
+    required super.barrierLabel,
+    required super.barrierOnTapHint,
+    required super.constraints,
+    required super.modalBarrierColor,
+    required super.enableDrag,
+  });
+
+  // 先分屏（安卓折叠屏的铰链）再让开安全区，和 [ModalBottomSheetRoute] 的顺序
+  // 一样；里面那层分屏随之不再起作用
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => DisplayFeatureSubScreen(
+    child: IOSNativeTabBar._sheetSafeArea(
+      super.buildPage(context, animation, secondaryAnimation),
+    ),
+  );
+}
+
 /// 用原生层转发的安全区覆盖 [MediaQuery] 的内边距
 class NativeSafeArea extends StatelessWidget {
-  const NativeSafeArea({super.key, required this.scale, required this.child});
+  const NativeSafeArea({
+    super.key,
+    required this.scale,
+    this.overridePadding = true,
+    required this.child,
+  });
 
   final double scale;
+
+  /// 为 false 时内边距保持外层给的值，组件结构不变
+  final bool overridePadding;
+
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    IOSNativeTabBar._syncTopBarRegionScale(scale);
     return ValueListenableBuilder<EdgeInsets?>(
       valueListenable: IOSNativeTabBar.safeArea,
       builder: (context, insets, child) {
@@ -450,12 +578,17 @@ class NativeSafeArea extends StatelessWidget {
         final mediaQuery = MediaQuery.of(context);
         final viewPadding = insets / scale;
         return MediaQuery(
-          data: mediaQuery.copyWith(
-            viewPadding: viewPadding,
-            padding: viewPadding.copyWith(
-              bottom: max(0, viewPadding.bottom - mediaQuery.viewInsets.bottom),
-            ),
-          ),
+          data: overridePadding
+              ? mediaQuery.copyWith(
+                  viewPadding: viewPadding,
+                  padding: viewPadding.copyWith(
+                    bottom: max(
+                      0,
+                      viewPadding.bottom - mediaQuery.viewInsets.bottom,
+                    ),
+                  ),
+                )
+              : mediaQuery,
           // 竖状态栏（右侧安全区 ≥72，和 SceneDelegate 的判断一致；普通
           // iPhone 横屏时的刘海不到 72）的位置，供左右滑动的页面延伸到它下面
           child: RailViewportScope(

@@ -57,6 +57,7 @@ class SplitModel extends SettingsModel {
     subtitle: effectiveSubtitle,
     setKey: switchModel.setKey,
     defaultVal: switchModel.defaultVal,
+    getDefaultVal: switchModel.getDefaultVal,
     onChanged: switchModel.onChanged,
     confirmChange: switchModel.confirmChange,
     lockedOnBy: switchModel.lockedOnBy,
@@ -164,6 +165,7 @@ class SwitchModel extends SettingsModel {
   final String? title;
   final String setKey;
   final bool defaultVal;
+  final ValueGetter<bool>? getDefaultVal;
   final ValueChanged<bool>? onChanged;
   final Future<bool> Function(BuildContext context, bool value)? confirmChange;
   final String? lockedOnBy;
@@ -179,6 +181,7 @@ class SwitchModel extends SettingsModel {
     required String this.title,
     required this.setKey,
     this.defaultVal = false,
+    this.getDefaultVal,
     this.onChanged,
     this.confirmChange,
     this.lockedOnBy,
@@ -190,6 +193,7 @@ class SwitchModel extends SettingsModel {
   const SwitchModel.split({
     required this.setKey,
     this.defaultVal = false,
+    this.getDefaultVal,
     this.needReboot = false,
     this.onChanged,
     this.confirmChange,
@@ -209,6 +213,7 @@ class SwitchModel extends SettingsModel {
     subtitle: subtitle,
     setKey: setKey,
     defaultVal: defaultVal,
+    getDefaultVal: getDefaultVal,
     onChanged: onChanged,
     confirmChange: confirmChange,
     lockedOnBy: lockedOnBy,

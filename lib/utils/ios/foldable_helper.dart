@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -47,10 +48,51 @@ abstract final class IOSFoldableHelper {
             GStorage.setting.get(SettingBoxKey.horizontalScreen) != true,
       );
 
+  /// 原版 PiliPlus 和平板上，旧键 horizontalScreen 是第一次读取时按「是不是平板
+  /// 尺寸」自动写进去的，不是用户开的；全屏方向也会同时写成【不改变当前方向】。
+  /// 导入平板的备份、或从在内屏上首次启动的原版升级后，会让折叠屏退出自动模式。
+  /// 只在确认是折叠屏时调用：直板 iPhone 上这个键为 true 只可能是用户开的
+  static void _migrateTabletSettings() {
+    final setting = GStorage.setting;
+    if (setting.get(SettingBoxKey.foldableAutoHorizontal) != null ||
+        setting.get(SettingBoxKey.horizontalScreen) != true) {
+      return;
+    }
+    setting.put(SettingBoxKey.foldableAutoHorizontal, true);
+    if (setting.get(SettingBoxKey.fullScreenMode) ==
+        FullScreenMode.none.index) {
+      setting.put(SettingBoxKey.fullScreenMode, FullScreenMode.auto.index);
+    }
+  }
+
   /// 当前是否处于展开状态（窗口最短边 >= 600pt）
   static bool get isUnfolded => DeviceUtils.isTablet;
 
+  /// 当前是否在折叠屏 iPhone 的内屏上（iPad 不算）。内屏不认方向锁，但锁会
+  /// 留到合上，外屏先按它转，所以内屏上不要写只含一个方向的锁
+  static bool get isInnerDisplay => _isIPhone && isUnfolded;
+
   static bool? _lastUnfolded;
+
+  /// 上次展开/合上的时间
+  static DateTime? _foldChangedAt;
+
+  /// 开合时系统换了参照屏，手机的朝向值会跟着变，和窗口尺寸的变化谁先到不一定。
+  /// 开合前后这段时间里的朝向变化不算用户转了手机
+  static const foldSettleDuration = Duration(milliseconds: 1500);
+
+  /// 是否刚展开/合上。没有开合过的设备（直板 iPhone）始终为 false
+  static bool get isFoldSettling {
+    final at = _foldChangedAt;
+    return at != null && DateTime.now().difference(at) < foldSettleDuration;
+  }
+
+  @visibleForTesting
+  static void debugResetFold() {
+    _lastUnfolded = null;
+    _foldChangedAt = null;
+    _pendingOrientation = false;
+  }
 
   static Future<void> init() async {
     if (!Platform.isIOS) return;
@@ -63,22 +105,36 @@ abstract final class IOSFoldableHelper {
       if (kDebugMode) debugPrint('IOSFoldableHelper init: $e');
     }
     if (!_isIPhone) return;
+    // 记下启动时的状态，否则第一次开合会被当成启动。方向由 main 设置
+    if (!DeviceUtils.size.isEmpty) {
+      _lastUnfolded = isUnfolded;
+      if (isUnfolded) _migrateTabletSettings();
+    }
     WidgetsBinding.instance.addObserver(_FoldObserver());
   }
 
-  static void _onMetricsChanged() {
+  @visibleForTesting
+  static void onMetricsChanged() {
     final size = DeviceUtils.size;
     // 首帧前视图尺寸可能为 0，忽略
     if (size.isEmpty) return;
     final unfolded = size.shortestSide >= 600;
     if (unfolded == _lastUnfolded) return;
+    final isLaunch = _lastUnfolded == null;
     _lastUnfolded = unfolded;
+    if (!isLaunch) _foldChangedAt = DateTime.now();
     if (kDebugMode) {
       debugPrint('IOSFoldableHelper: size $size, unfolded $unfolded');
     }
+    // 展开着，或者刚从展开变成合上，都说明是折叠屏
+    if (_isIPhone && (unfolded || !isLaunch)) _migrateTabletSettings();
+    final player = PlPlayerController.instance;
+    // 朝向值比窗口尺寸先变，播放器当成转了手机，刚自动进了全屏：退出，
+    // 方向在退出时按新的状态恢复
+    if (!isLaunch && (player?.cancelAutoFullScreen() ?? false)) return;
     if (!isAuto) return;
     // 全屏播放中交给播放器处理，退出全屏时会按新的状态恢复方向
-    if (PlPlayerController.instance?.isFullScreen.value ?? false) {
+    if (player?.isFullScreen.value ?? false) {
       _pendingOrientation = true;
       return;
     }
@@ -103,5 +159,5 @@ abstract final class IOSFoldableHelper {
 
 class _FoldObserver with WidgetsBindingObserver {
   @override
-  void didChangeMetrics() => IOSFoldableHelper._onMetricsChanged();
+  void didChangeMetrics() => IOSFoldableHelper.onMetricsChanged();
 }

@@ -13,18 +13,21 @@ import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/ios/airplay_helper.dart';
 import 'package:PiliPlus/utils/permission_handler.dart';
 import 'package:dlna_dart/dlna.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 class DLNAPage extends StatefulWidget {
-  const DLNAPage({super.key});
+  const DLNAPage({super.key, @visibleForTesting this.searcher});
+
+  final DlnaSearcher? searcher;
 
   @override
   State<DLNAPage> createState() => _DLNAPageState();
 }
 
 class _DLNAPageState extends State<DLNAPage> {
-  final _searcher = DlnaSearcher();
+  late final _searcher = widget.searcher ?? DlnaSearcher();
   final Map<String, DLNADevice> _deviceList = {};
   late final _url = Get.parameters['url']!;
   late final _title = Get.parameters['title'];
@@ -44,6 +47,11 @@ class _DLNAPageState extends State<DLNAPage> {
   DLNADevice? _lastDevice;
   String? _lastDeviceKey;
 
+  /// Goes up with every cast, so that a slow device chosen before does not
+  /// start playing or report its failure after another one was chosen.
+  int _castId = 0;
+  bool _isCasting = false;
+
   @override
   void initState() {
     super.initState();
@@ -59,6 +67,7 @@ class _DLNAPageState extends State<DLNAPage> {
     _searchError = null;
     if (!isInit && mounted) {
       _lastDevice = null;
+      _lastDeviceKey = null;
       _deviceList.clear();
       setState(() {});
     }
@@ -158,7 +167,14 @@ class _DLNAPageState extends State<DLNAPage> {
   void _startAirPlay() {
     final position =
         PlPlayerController.instance?.currentPosition ?? Duration.zero;
-    _lastDevice?.pause();
+    _pauseLastDevice();
+    // A DLNA cast still waiting for the TV must not start next to AirPlay.
+    _castId++;
+    setState(() {
+      _lastDevice = null;
+      _lastDeviceKey = null;
+      _isCasting = false;
+    });
     PlPlayerController.pauseIfExists();
     AirPlayHelper.start(
       url: _url,
@@ -167,6 +183,44 @@ class _DLNAPageState extends State<DLNAPage> {
       quality: _quality,
       dash: _airPlayDash,
     );
+  }
+
+  /// The device may be off or gone by now.
+  Future<void> _pauseLastDevice() async {
+    try {
+      await _lastDevice?.pause();
+    } catch (_) {}
+  }
+
+  Future<void> _cast(String key, DLNADevice device) async {
+    final isCurr = key == _lastDeviceKey;
+    // Casting to the current device again is fine once it has answered: the
+    // video may have been stopped on the TV.
+    if (isCurr && _isCasting) return;
+    final castId = ++_castId;
+    normalizeLegacyDlnaControlUrls(device);
+    if (!isCurr) _pauseLastDevice();
+    setState(() {
+      _lastDevice = device;
+      _lastDeviceKey = key;
+      _isCasting = true;
+    });
+    try {
+      await device.setUrl(_url, title: _title ?? '');
+      if (castId != _castId) return;
+      await device.play();
+    } catch (_) {
+      if (castId != _castId) return;
+      SmartDialog.showToast('投屏失败');
+      if (mounted) {
+        setState(() {
+          _lastDevice = null;
+          _lastDeviceKey = null;
+        });
+      }
+    } finally {
+      if (castId == _castId) _isCasting = false;
+    }
   }
 
   Widget _buildBody(ColorScheme colorScheme) {
@@ -207,16 +261,7 @@ class _DLNAPageState extends State<DLNAPage> {
               style: isCurr ? TextStyle(color: colorScheme.primary) : null,
             ),
             subtitle: Text(key),
-            onTap: () async {
-              if (isCurr) return;
-              normalizeLegacyDlnaControlUrls(device);
-              _lastDevice?.pause();
-              _lastDevice = device;
-              _lastDeviceKey = key;
-              setState(() {});
-              await device.setUrl(_url, title: _title ?? '');
-              await device.play();
-            },
+            onTap: () => _cast(key, device),
           );
         },
       );

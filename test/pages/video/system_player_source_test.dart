@@ -4,6 +4,48 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('wantsSystemPlayer', () {
+    bool run({
+      required bool isHdr,
+      bool all = false,
+      bool hdr = true,
+      bool inPip = false,
+      bool usingSystemPlayer = false,
+    }) => VideoDetailController.wantsSystemPlayer(
+      isHdr: isHdr,
+      all: all,
+      hdr: hdr,
+      inPip: inPip,
+      usingSystemPlayer: usingSystemPlayer,
+    );
+
+    test('follows the settings', () {
+      expect(run(isHdr: true), isTrue);
+      expect(run(isHdr: false), isFalse);
+      expect(run(isHdr: false, usingSystemPlayer: true), isFalse);
+      expect(run(isHdr: false, all: true), isTrue);
+      expect(run(isHdr: true, hdr: false), isFalse);
+    });
+
+    test('keeps the player that plays while in PiP', () {
+      for (final isHdr in [true, false]) {
+        for (final all in [true, false]) {
+          expect(run(isHdr: isHdr, all: all, inPip: true), isFalse);
+          expect(
+            run(
+              isHdr: isHdr,
+              all: all,
+              hdr: all,
+              inPip: true,
+              usingSystemPlayer: true,
+            ),
+            isTrue,
+          );
+        }
+      }
+    });
+  });
+
   group('sdrNeedsMpv', () {
     bool run({
       double speed = 1,

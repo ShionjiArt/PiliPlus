@@ -1,6 +1,4 @@
-import 'package:PiliPlus/common/widgets/flutter/popup_menu.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/m3e_loading_indicator.dart';
-import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/pages/setting/widgets/cdn_select_dialog.dart';
 import 'package:PiliPlus/utils/cdn_node_store.dart';
@@ -35,6 +33,11 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
 
   /// 节点测速一个接一个地跑，同时测几个会互相抢带宽，结果不准
   Future<void> _testQueue = Future.value();
+
+  static const _sampleError = '获取视频失败';
+
+  /// 点选后正在检查能不能连上的节点
+  String? _checking;
 
   String? get _currentHost {
     if (widget.isLive) {
@@ -77,15 +80,37 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
     GStorage.localCache.put(LocalCacheKey.cdnNodeRegion, region);
   }
 
-  /// 测这个节点本身：显式传入的节点优先于当前的 CDN 设置，备用 URL 作底。
-  /// Akamai 节点由 [VideoUtils.getCdnUrl] 按内置的 Akamai 选项取带签名的地址，
-  /// 和选中后实际播放时一致
-  String _speedTestUrl(Iterable<String> urls, String host) =>
-      VideoUtils.getCdnUrl(
-        urls,
-        defaultCDNService: CDNService.backupUrl,
-        customHost: host,
-      );
+  Future<void> _select(String host) async {
+    // 测试用的是点播视频，测不了直播节点
+    if (widget.isLive) {
+      Navigator.pop(context, host);
+      return;
+    }
+    if (_checking == host) return;
+    setState(() => _checking = host);
+    // 刚测过速的不用再检查
+    final measured = _speedResults[host]?.value;
+    final String? error;
+    if (measured == null || measured.isEmpty || measured == _sampleError) {
+      final tester = _tester ??= CdnSpeedTester(sample: widget.sample);
+      error = await tester.probeNode(host);
+      // 检查期间改点了别的节点
+      if (!mounted || _checking != host) return;
+    } else {
+      error = CdnSpeedTester.isSpeed(measured) ? null : measured;
+    }
+    // 对话框正在关闭，或者上面盖了别的页面
+    if (!isCurrentRoute(context)) {
+      setState(() => _checking = null);
+      return;
+    }
+    if (error != null) {
+      setState(() => _checking = null);
+      if (!await confirmUnreachableNode(context, host, error)) return;
+      if (!mounted || !isCurrentRoute(context)) return;
+    }
+    Navigator.pop(context, host);
+  }
 
   void _testNode(String host) {
     final notifier = _speedResults[host]!;
@@ -103,9 +128,9 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
       final tester = _tester ??= CdnSpeedTester(sample: widget.sample);
       final sample = await tester.getSample();
       if (_disposed) return;
-      result = await tester.measure(_speedTestUrl(sample.playUrls, host));
+      result = await tester.measure(CdnSpeedTester.nodeUrl(sample, host));
     } catch (_) {
-      result = '获取视频失败';
+      result = _sampleError;
     }
     // 关闭对话框时被取消的测速不再更新
     if (_disposed || result == null) return;
@@ -128,7 +153,21 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
         '${pad(time.hour)}:${pad(time.minute)}';
   }
 
+  Widget _buildProgress(String label) => Semantics(
+    label: label,
+    child: const Padding(
+      padding: EdgeInsets.all(8),
+      child: SizedBox.square(
+        dimension: 20,
+        child: M3ELoadingIndicator(),
+      ),
+    ),
+  );
+
   Widget _buildTrailing(String host) {
+    if (_checking == host) {
+      return _buildProgress('正在检查节点');
+    }
     final notifier = _speedResults.putIfAbsent(
       host,
       () => ValueNotifier<String?>(null),
@@ -145,19 +184,10 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
           );
         }
         if (value.isEmpty) {
-          return Semantics(
-            label: '正在测速',
-            child: const Padding(
-              padding: EdgeInsets.all(8),
-              child: SizedBox.square(
-                dimension: 20,
-                child: M3ELoadingIndicator(),
-              ),
-            ),
-          );
+          return _buildProgress('正在测速');
         }
         final colorScheme = ColorScheme.of(context);
-        final failed = !value.endsWith('MB/s');
+        final failed = !CdnSpeedTester.isSpeed(value);
         return Semantics(
           button: true,
           label: '测速结果 $value',
@@ -270,10 +300,16 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                       child: PopupMenuButton<String>(
                         tooltip: '选择地区',
                         initialValue: region,
+                        // 检查期间又去翻别的地区，就不再选用刚才点的节点
+                        onOpened: () {
+                          if (_checking != null) {
+                            setState(() => _checking = null);
+                          }
+                        },
                         onSelected: _selectRegion,
                         itemBuilder: (context) => [
                           for (final item in regions)
-                            CustomPopupMenuItem(
+                            PopupMenuItem(
                               value: item,
                               child: Text(CdnNodeStore.regionLabel(item)),
                             ),
@@ -313,16 +349,18 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                   itemCount: hosts.length,
                   itemBuilder: (context, index) {
                     final host = hosts[index];
-                    final isAkamai =
-                        !widget.isLive && VideoUtils.isAkamaiHost(host);
+                    // 选了会改用内置选项；直播没有内置选项
+                    final isBuiltin =
+                        !widget.isLive &&
+                        VideoUtils.builtinServiceOf(host) != null;
                     return M3eOptionItem(
                       selected: host == currentHost,
                       selectionControl: true,
                       title: Text(
-                        isAkamai
-                            ? 'Akamai（使用内置选项）'
+                        isBuiltin
+                            ? '${CdnNodeStore.nodeTitleOf(host)}（内置选项）'
                             : CdnNodeStore.nodeTitleOf(host),
-                        maxLines: 1,
+                        maxLines: isBuiltin ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
@@ -331,7 +369,7 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       trailing: widget.isLive ? null : _buildTrailing(host),
-                      onTap: () => Navigator.pop(context, host),
+                      onTap: () => _select(host),
                     );
                   },
                 ),

@@ -1,5 +1,5 @@
 diff --git a/lib/src/app_bar.dart b/lib/src/app_bar.dart
-index bd804ca..4bd4e0d 100644
+index d1d4cb8..7c1a5f8 100644
 --- a/lib/src/app_bar.dart
 +++ b/lib/src/app_bar.dart
 @@ -708,6 +708,29 @@ class AppBar extends StatefulWidget implements PreferredSizeWidget {
@@ -32,38 +32,45 @@ index bd804ca..4bd4e0d 100644
    /// {@template material_ui.appbar.toolbarTextStyle}
    /// The default text style for the AppBar's [leading], and
    /// [actions] widgets, but not its [title].
-@@ -1178,6 +1201,15 @@ class _AppBarState extends State<AppBar> {
+@@ -1202,6 +1225,22 @@ class _AppBarState extends State<AppBar> {
          ),
        ),
      );
-+    final EdgeInsets? statusBarRow = widget.primary
-+        ? AppBar.statusBarRowPadding?.call(context, toolbarHeight)
++    // The same widgets are used whether or not the toolbar is in the status bar
++    // row, so that folding or rotating the device does not recreate the title,
++    // which would close the keyboard of a text field in it.
++    final EdgeInsets? Function(BuildContext, double)? statusBarRowPadding = widget.primary
++        ? AppBar.statusBarRowPadding
 +        : null;
-+    if (statusBarRow != null) {
++    final EdgeInsets? statusBarRow = statusBarRowPadding?.call(context, toolbarHeight);
++    if (statusBarRowPadding != null) {
 +      appBar = Padding(
-+        padding: EdgeInsets.only(left: statusBarRow.left, right: statusBarRow.right),
++        padding: EdgeInsets.only(
++          left: statusBarRow?.left ?? 0.0,
++          right: statusBarRow?.right ?? 0.0,
++        ),
 +        child: appBar,
 +      );
 +    }
      if (widget.bottom != null) {
        appBar = Column(
          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-@@ -1204,7 +1236,13 @@ class _AppBarState extends State<AppBar> {
+@@ -1228,7 +1267,13 @@ class _AppBarState extends State<AppBar> {
      }
  
      // The padding applies to the toolbar and tabbar, not the flexible space.
 -    if (widget.primary) {
-+    if (statusBarRow != null) {
++    if (statusBarRowPadding != null) {
 +      appBar = SafeArea(
-+        top: false,
++        top: statusBarRow == null,
 +        bottom: false,
-+        child: Padding(padding: EdgeInsets.only(top: statusBarRow.top), child: appBar),
++        child: Padding(padding: EdgeInsets.only(top: statusBarRow?.top ?? 0.0), child: appBar),
 +      );
 +    } else if (widget.primary) {
        appBar = SafeArea(bottom: false, child: appBar);
      }
  
-@@ -2115,7 +2153,10 @@ class _SliverAppBarState extends State<SliverAppBar> with TickerProviderStateMix
+@@ -2139,7 +2184,10 @@ class _SliverAppBarState extends State<SliverAppBar> with TickerProviderStateMix
    Widget build(BuildContext context) {
      assert(!widget.primary || debugCheckHasMediaQuery(context));
      final double bottomHeight = widget.bottom?.preferredSize.height ?? 0.0;
@@ -76,10 +83,10 @@ index bd804ca..4bd4e0d 100644
          ? (widget.collapsedHeight ?? 0.0) + bottomHeight + topPadding
          : (widget.collapsedHeight ?? widget.toolbarHeight) + bottomHeight + topPadding;
 diff --git a/lib/src/scaffold.dart b/lib/src/scaffold.dart
-index 0485390..ec63226 100644
+index 9340240..6e28b28 100644
 --- a/lib/src/scaffold.dart
 +++ b/lib/src/scaffold.dart
-@@ -3216,7 +3216,9 @@ class ScaffoldState extends State<Scaffold>
+@@ -3226,7 +3226,9 @@ class ScaffoldState extends State<Scaffold>
      }
  
      if (widget.appBar != null) {

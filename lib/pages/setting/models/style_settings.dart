@@ -52,6 +52,11 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:material_ui/material_ui.dart' hide StatefulBuilder;
 import 'package:path/path.dart' as path;
 
+/// 系统标签栏是否已接管主导航（iOS 26 起的 iPhone），这时 Flutter 的底栏和
+/// 侧边栏不会出现，只作用于它们的设置不显示。用实际挂上的结果，挂载失败、
+/// 退回 Flutter 底栏时照常显示
+bool get _nativeTabBar => Get.find<MainController>().useNativeTabBar;
+
 List<SettingsModel> get styleSettings => [
   if (PlatformUtils.isDesktop) ...[
     const SwitchModel(
@@ -110,14 +115,15 @@ List<SettingsModel> get styleSettings => [
         : null,
     needReboot: true,
   ),
-  const SwitchModel(
-    title: '隐藏侧边栏文字',
-    subtitle: '仅显示图标，减少侧边栏占用宽度',
-    leading: Icon(Icons.label_off_outlined),
-    setKey: SettingBoxKey.hideSideBarLabel,
-    defaultVal: false,
-    needReboot: true,
-  ),
+  if (!_nativeTabBar)
+    const SwitchModel(
+      title: '隐藏侧边栏文字',
+      subtitle: '仅显示图标，减少侧边栏占用宽度',
+      leading: Icon(Icons.label_off_outlined),
+      setKey: SettingBoxKey.hideSideBarLabel,
+      defaultVal: false,
+      needReboot: true,
+    ),
   NormalModel(
     title: 'App字体设置',
     subtitle: '点击设置',
@@ -151,28 +157,30 @@ List<SettingsModel> get styleSettings => [
     getSubtitle: () => '当前：${Pref.pageTransition.name}',
     onTap: _showTransitionDialog,
   ),
-  const SwitchModel(
-    title: '优化平板导航栏',
-    leading: Icon(Icons.auto_fix_high),
-    setKey: SettingBoxKey.optTabletNav,
-    defaultVal: true,
-    needReboot: true,
-  ),
-  const SwitchModel(
-    title: 'MD3样式底栏',
-    subtitle: 'Material You设计规范底栏，关闭可变窄',
-    leading: Icon(Icons.design_services_outlined),
-    setKey: SettingBoxKey.enableMYBar,
-    defaultVal: true,
-    needReboot: true,
-  ),
-  const SwitchModel(
-    title: '悬浮底栏',
-    leading: Icon(MdiIcons.soundbar),
-    setKey: SettingBoxKey.floatingNavBar,
-    defaultVal: false,
-    needReboot: true,
-  ),
+  if (!_nativeTabBar) ...[
+    const SwitchModel(
+      title: '优化平板导航栏',
+      leading: Icon(Icons.auto_fix_high),
+      setKey: SettingBoxKey.optTabletNav,
+      defaultVal: true,
+      needReboot: true,
+    ),
+    const SwitchModel(
+      title: 'MD3样式底栏',
+      subtitle: 'Material You设计规范底栏，关闭可变窄',
+      leading: Icon(Icons.design_services_outlined),
+      setKey: SettingBoxKey.enableMYBar,
+      defaultVal: true,
+      needReboot: true,
+    ),
+    const SwitchModel(
+      title: '悬浮底栏',
+      leading: Icon(MdiIcons.soundbar),
+      setKey: SettingBoxKey.floatingNavBar,
+      defaultVal: false,
+      needReboot: true,
+    ),
+  ],
   SwitchModel(
     title: '显示粉丝勋章',
     leading: const Icon(MdiIcons.medalOutline),
@@ -301,14 +309,15 @@ List<SettingsModel> get styleSettings => [
     defaultVal: PlatformUtils.isMobile,
     needReboot: true,
   ),
-  SwitchModel(
-    title: '首页底栏收起',
-    subtitle: '首页列表滑动时，收起底栏',
-    leading: const Icon(Icons.vertical_align_bottom_outlined),
-    setKey: SettingBoxKey.hideBottomBar,
-    defaultVal: PlatformUtils.isMobile,
-    needReboot: true,
-  ),
+  if (!_nativeTabBar)
+    SwitchModel(
+      title: '首页底栏收起',
+      subtitle: '首页列表滑动时，收起底栏',
+      leading: const Icon(Icons.vertical_align_bottom_outlined),
+      setKey: SettingBoxKey.hideBottomBar,
+      defaultVal: PlatformUtils.isMobile,
+      needReboot: true,
+    ),
   NormalModel(
     onTap: (context, setState) => _showQualityDialog(
       context: context,

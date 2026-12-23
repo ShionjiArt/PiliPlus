@@ -222,16 +222,47 @@ void main() {
     expect(server.ranges, ['bytes=0-', 'bytes=400-']);
   });
 
-  test('每次都提前结束：标为失败而不是完成，并保留已下载部分', () async {
+  test('每次都下到了新数据时，中断多少次都能下完', () async {
     final content = _bytes(1000);
     final server = _FakeServer(content)
-      ..cutAfter.addAll({0: 300, 1: 300, 2: 300});
-    final (manager, error) = await download(server, maxRetries: 2);
+      ..cutAfter.addAll({for (var i = 0; i < 9; i++) i: 100});
+    final (manager, error) = await download(server);
+
+    expect(error, isNull);
+    expect(manager.status, DownloadStatus.completed);
+    expect(File(filePath).readAsBytesSync(), content);
+    expect(server.ranges, [
+      for (var i = 0; i < 10; i++) 'bytes=${i * 100}-',
+    ]);
+  });
+
+  test('连续 3 次续传都没有新数据时标为失败而不是完成，并保留已下载部分', () async {
+    final content = _bytes(1000);
+    final server = _FakeServer(content)
+      // 中间有一次下到了数据，重新计数
+      ..cutAfter.addAll({0: 300, 1: 0, 2: 0, 3: 300, 4: 0, 5: 0, 6: 0});
+    final (manager, error) = await download(server);
 
     expect(manager.status, DownloadStatus.failDownload);
     expect(error, isA<IncompleteDownloadException>());
-    expect(File(filePath).lengthSync(), 900);
-    expect(server.ranges, ['bytes=0-', 'bytes=300-', 'bytes=600-']);
+    expect(File(filePath).lengthSync(), 600);
+    expect(server.ranges, [
+      'bytes=0-',
+      for (var i = 0; i < 3; i++) 'bytes=300-',
+      for (var i = 0; i < 3; i++) 'bytes=600-',
+    ]);
+  });
+
+  test('服务器忽略 Range、每次都从头写时，长度忽大忽小不会一直重试', () async {
+    final content = _bytes(1000);
+    final server = _FakeServer(content)
+      ..ignoreRange = true
+      ..cutAfter.addAll({for (var i = 0; i < 50; i++) i: i.isEven ? 600 : 200});
+    final (manager, error) = await download(server);
+
+    expect(manager.status, DownloadStatus.failDownload);
+    expect(error, isA<IncompleteDownloadException>());
+    expect(server.ranges, hasLength(4));
   });
 
   test('收不到数据时超时，续传后完成', () async {

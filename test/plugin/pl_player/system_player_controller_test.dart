@@ -6,7 +6,9 @@ import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/mpv_plan.dart';
 import 'package:PiliPlus/plugin/pl_player/system_player.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/system_player_video.dart';
+import 'package:PiliPlus/services/audio_session.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -181,6 +183,87 @@ void main() {
       await emit('buffering', false);
       await Future<void>.delayed(delay);
       expect(await WakelockPlus.enabled, isTrue);
+    });
+  });
+
+  group('interruption', () {
+    const session = MethodChannel('com.ryanheise.audio_session');
+    late AudioSessionHandler handler;
+
+    setUp(() async {
+      messenger.setMockMethodCallHandler(session, (_) async => null);
+      handler = AudioSessionHandler();
+      await emit('playing', true);
+      calls.clear();
+    });
+
+    tearDown(() => messenger.setMockMethodCallHandler(session, null));
+
+    Future<void> interrupt({required bool begin, bool shouldResume = true}) {
+      handler.onInterrupted(
+        AudioInterruptionEvent(
+          begin,
+          // As the plugin reports them on iOS.
+          !begin && shouldResume ? .pause : .unknown,
+        ),
+      );
+      return pumpEventQueue();
+    }
+
+    test('resumes, whichever event comes first', () async {
+      await interrupt(begin: true);
+      await emit('playing', false);
+      await interrupt(begin: false);
+      expect(methods(), ['pause', 'play']);
+
+      calls.clear();
+      await emit('playing', true);
+      await emit('playing', false);
+      await interrupt(begin: true);
+      await interrupt(begin: false);
+      expect(methods(), ['pause', 'play']);
+    });
+
+    test('leaves a video the user paused alone', () async {
+      await controller.pause();
+      await emit('playing', false);
+      calls.clear();
+      await interrupt(begin: true);
+      await interrupt(begin: false);
+      expect(methods(), isEmpty);
+    });
+
+    test('leaves a video that just ended alone', () async {
+      await emit('playing', false);
+      sink.success({'id': player.id, 'type': 'completed'});
+      await pumpEventQueue();
+      await interrupt(begin: true);
+      await interrupt(begin: false);
+      expect(methods(), isEmpty);
+    });
+
+    test('one without an end does not count for the next', () async {
+      // Another app took the audio and kept it.
+      await interrupt(begin: true);
+      await emit('playing', false);
+      // Played again and paused by the user.
+      await controller.play();
+      await emit('playing', true);
+      await controller.pause();
+      await emit('playing', false);
+      calls.clear();
+      await interrupt(begin: true);
+      await interrupt(begin: false);
+      expect(methods(), isEmpty);
+    });
+
+    test('one that should not resume does not count later', () async {
+      await interrupt(begin: true);
+      await emit('playing', false);
+      await interrupt(begin: false, shouldResume: false);
+      calls.clear();
+      await interrupt(begin: false);
+      expect(methods(), isEmpty);
     });
   });
 

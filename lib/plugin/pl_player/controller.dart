@@ -1203,6 +1203,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// An error right after that is what stopped it.
   DateTime? _systemStoppedAt;
 
+  /// The system player was playing until something other than [pause] stopped
+  /// it a moment ago. iOS pauses it itself when a call or Siri interrupts,
+  /// and that may be known here before the interruption is.
+  bool get justStoppedBySystem {
+    final stoppedAt = _systemStoppedAt;
+    return usingSystemPlayer.value &&
+        // Not played to the end.
+        playerStatus.isPaused &&
+        stoppedAt != null &&
+        DateTime.now().difference(stoppedAt) < const Duration(seconds: 2);
+  }
+
   /// Why [_openSystemPlayer] could not open its source, if the user should
   /// know. Shown when mpv takes over, together with what mpv then plays
   /// differently ([MpvPlan.toast]).

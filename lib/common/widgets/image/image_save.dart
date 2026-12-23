@@ -7,6 +7,7 @@ import 'package:PiliPlus/common/widgets/selection_text.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
+import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox, BoxHitTestResult;
@@ -17,6 +18,9 @@ import 'package:material_ui/material_ui.dart';
 part 'image_save_layout.dart';
 
 const _iconSize = 20.0;
+
+/// 横版封面卡片自己在左右各留的边距，见 [_RenderImageCover.performLayout]
+const _coverSideMargin = 8 + Style.safeSpace;
 
 enum _ImageCoverType {
   portrait(Style.aspectRatio3x4),
@@ -54,83 +58,102 @@ void imageSaveDialog({
       transitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (context, animation, secondaryAnimation) {
         final colorScheme = ColorScheme.of(context);
-        return _ImageCover(
-          type: type,
-          radius: Style.imgRadius,
-          color: colorScheme.surface,
-          child: Column(
-            mainAxisSize: .min,
-            children: [
-              AspectRatio(
-                aspectRatio: type.aspectRatio,
-                child: NetworkImgLayer.adaptive(
-                  src: cover,
-                  quality: 100,
-                  borderRadius: const .vertical(top: Style.imgRadius),
+        // 不是普通对话框，自己让开 iPhone Duo 的竖状态栏，规则同
+        // [IOSNativeTabBar.dialogSafeArea]：显示时在它旁边居中；隐藏时（视频页）
+        // 在整个屏幕里居中，两边都碰不到它一端的摄像头
+        return ValueListenableBuilder<bool>(
+          valueListenable: IOSNativeTabBar.verticalBarHidden,
+          builder: (context, hidden, child) {
+            final padding = MediaQuery.paddingOf(context);
+            final side = math.max(
+              0.0,
+              math.max(padding.left, padding.right) - _coverSideMargin,
+            );
+            return Padding(
+              padding: hidden
+                  ? .symmetric(horizontal: side)
+                  : .only(left: padding.left, right: padding.right),
+              child: child,
+            );
+          },
+          child: _ImageCover(
+            type: type,
+            radius: Style.imgRadius,
+            color: colorScheme.surface,
+            child: Column(
+              mainAxisSize: .min,
+              children: [
+                AspectRatio(
+                  aspectRatio: type.aspectRatio,
+                  child: NetworkImgLayer.adaptive(
+                    src: cover,
+                    quality: 100,
+                    borderRadius: const .vertical(top: Style.imgRadius),
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const .fromLTRB(12, 10, 8, 10),
-                child: Row(
-                  children: [
-                    if (title != null)
-                      Expanded(
-                        child: SelectionText(
-                          title,
-                          style: const TextStyle(fontSize: 14),
-                        ),
-                      )
-                    else
-                      const Spacer(),
-                    if (aid != null || bvid != null)
-                      iconButton(
-                        iconSize: _iconSize,
-                        tooltip: '稍后再看',
-                        onPressed: () => {
-                          Get.back(),
-                          UserHttp.toViewLater(aid: aid, bvid: bvid),
-                        },
-                        icon: const Icon(Icons.watch_later_outlined),
-                      ),
-                    if (cover != null && cover.isNotEmpty) ...[
-                      if (PlatformUtils.isMobile)
-                        iconButton(
-                          iconSize: _iconSize,
-                          tooltip: '分享',
-                          onPressed: () {
-                            Get.back();
-                            ImageUtils.onShareImg(cover);
-                          },
-                          icon: const Icon(Icons.share),
+                Padding(
+                  padding: const .fromLTRB(12, 10, 8, 10),
+                  child: Row(
+                    children: [
+                      if (title != null)
+                        Expanded(
+                          child: SelectionText(
+                            title,
+                            style: const TextStyle(fontSize: 14),
+                          ),
                         )
                       else
+                        const Spacer(),
+                      if (aid != null || bvid != null)
                         iconButton(
-                          iconSize: 18,
-                          tooltip: '复制链接',
-                          onPressed: () {
-                            Get.back();
-                            Utils.copyText(cover);
+                          iconSize: _iconSize,
+                          tooltip: '稍后再看',
+                          onPressed: () => {
+                            Get.back(),
+                            UserHttp.toViewLater(aid: aid, bvid: bvid),
                           },
-                          icon: const Icon(Icons.copy),
+                          icon: const Icon(Icons.watch_later_outlined),
                         ),
-                      iconButton(
-                        iconSize: _iconSize,
-                        tooltip: '保存封面图',
-                        onPressed: () async {
-                          bool saveStatus = await ImageUtils.downloadImg([
-                            cover,
-                          ]);
-                          if (saveStatus) {
-                            Get.back();
-                          }
-                        },
-                        icon: const Icon(Icons.download),
-                      ),
+                      if (cover != null && cover.isNotEmpty) ...[
+                        if (PlatformUtils.isMobile)
+                          iconButton(
+                            iconSize: _iconSize,
+                            tooltip: '分享',
+                            onPressed: () {
+                              Get.back();
+                              ImageUtils.onShareImg(cover);
+                            },
+                            icon: const Icon(Icons.share),
+                          )
+                        else
+                          iconButton(
+                            iconSize: 18,
+                            tooltip: '复制链接',
+                            onPressed: () {
+                              Get.back();
+                              Utils.copyText(cover);
+                            },
+                            icon: const Icon(Icons.copy),
+                          ),
+                        iconButton(
+                          iconSize: _iconSize,
+                          tooltip: '保存封面图',
+                          onPressed: () async {
+                            bool saveStatus = await ImageUtils.downloadImg([
+                              cover,
+                            ]);
+                            if (saveStatus) {
+                              Get.back();
+                            }
+                          },
+                          icon: const Icon(Icons.download),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

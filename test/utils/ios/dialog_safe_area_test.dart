@@ -1,7 +1,10 @@
+import 'package:PiliPlus/common/widgets/image/image_save.dart';
+import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
 import 'package:PiliPlus/utils/update.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -62,6 +65,10 @@ void main() {
         .descendant(of: find.byType(Dialog), matching: find.byType(Material))
         .first,
   );
+
+  final cover = find.byType(NetworkImgLayer);
+
+  Rect coverRect(WidgetTester tester) => tester.getRect(cover);
 
   testWidgets('centers on the screen when the vertical bar is hidden', (
     tester,
@@ -278,6 +285,52 @@ void main() {
     final rect = dialogRect(tester);
     expect(rect.left, greaterThanOrEqualTo(84 + 40));
     expect(rect.bottom, lessThanOrEqualTo(466 - 21 - 24));
+  });
+
+  /// 长按视频卡片弹出的封面
+  Future<Rect> openCover(
+    WidgetTester tester, {
+    Size size = screen,
+    FakeViewPadding padding = const FakeViewPadding(right: 84, bottom: 34),
+  }) async {
+    tester.view
+      ..physicalSize = size
+      ..devicePixelRatio = 1
+      ..padding = padding
+      ..viewPadding = padding;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const GetMaterialApp(home: Scaffold()));
+    imageSaveDialog(title: null, cover: null, bvid: 'BV1');
+    await tester.pumpAndSettle();
+    return coverRect(tester);
+  }
+
+  testWidgets('the cover card keeps clear of the vertical bar', (tester) async {
+    final rect = await openCover(tester);
+    expect(rect.left, 20);
+    expect(rect.right, screen.width - 84 - 20);
+
+    // 竖状态栏隐藏时在整个屏幕里居中，碰不到摄像头
+    final element = tester.element(cover);
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    await tester.pumpAndSettle();
+    expect(coverRect(tester).left, 84);
+    expect(coverRect(tester).right, screen.width - 84);
+    expect(tester.element(cover), same(element));
+  });
+
+  testWidgets('the cover card is unchanged on a normal iPhone', (tester) async {
+    final rect = await openCover(
+      tester,
+      padding: const FakeViewPadding(top: 62, bottom: 34),
+    );
+    expect(rect.left, 20);
+    expect(rect.right, screen.width - 20);
+
+    // 点卡片外面照常关闭
+    await tester.tapAt(const Offset(10, 700));
+    await tester.pumpAndSettle();
+    expect(cover, findsNothing);
   });
 }
 

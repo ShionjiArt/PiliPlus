@@ -99,10 +99,15 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
     } else {
       error = CdnSpeedTester.isSpeed(measured) ? null : measured;
     }
+    // 对话框正在关闭，或者上面盖了别的页面
+    if (!isCurrentRoute(context)) {
+      setState(() => _checking = null);
+      return;
+    }
     if (error != null) {
       setState(() => _checking = null);
       if (!await confirmUnreachableNode(context, host, error)) return;
-      if (!mounted) return;
+      if (!mounted || !isCurrentRoute(context)) return;
     }
     Navigator.pop(context, host);
   }
@@ -295,6 +300,12 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
                       child: PopupMenuButton<String>(
                         tooltip: '选择地区',
                         initialValue: region,
+                        // 检查期间又去翻别的地区，就不再选用刚才点的节点
+                        onOpened: () {
+                          if (_checking != null) {
+                            setState(() => _checking = null);
+                          }
+                        },
                         onSelected: _selectRegion,
                         itemBuilder: (context) => [
                           for (final item in regions)

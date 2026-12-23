@@ -82,6 +82,11 @@ Future<bool> confirmUnreachableNode(
   content: Text('${CdnNodeStore.labelOf(host) ?? host}\n原因：$reason'),
 );
 
+/// [context] 所在的对话框还在最上面。关闭动画期间 State 仍是 mounted，这时再
+/// pop 关掉的是下面的页面。
+bool isCurrentRoute(BuildContext context) =>
+    ModalRoute.isCurrentOf(context) ?? false;
+
 /// 下载测速，供内置 CDN 全量测速与节点点按测速复用。
 ///
 /// [cancelAll] 和 [dispose] 会取消进行中的请求和计时器，被取消的测速返回 null。
@@ -456,7 +461,7 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
   /// 每轮测速的编号；加一即让进行中的那一轮停下
   int _testRun = 0;
 
-  /// 打开节点列表时暂停内置 CDN 测速，免得两边抢带宽
+  /// 打开节点列表或手动输入时暂停内置 CDN 测速，免得两边抢带宽
   bool _paused = false;
 
   @override
@@ -554,6 +559,7 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
   }
 
   Future<void> _inputCustom() async {
+    _pauseTests();
     final host = await showDialog<String>(
       context: context,
       builder: (context) => CdnInputDialog(
@@ -561,8 +567,11 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
         sample: _tester?.sample ?? widget.sample,
       ),
     );
-    if (host != null && mounted) {
+    if (!mounted) return;
+    if (host != null) {
       Navigator.pop(context, CdnCustomResult(host));
+    } else {
+      _resumeTests();
     }
   }
 
@@ -751,10 +760,14 @@ class _CdnInputDialogState extends State<CdnInputDialog> {
       final tester = _tester ??= CdnSpeedTester(sample: widget.sample);
       final error = await tester.probeNode(host);
       if (!mounted) return;
+      if (!isCurrentRoute(context)) {
+        setState(() => _checking = false);
+        return;
+      }
       if (error != null) {
         setState(() => _checking = false);
         if (!await confirmUnreachableNode(context, host, error)) return;
-        if (!mounted) return;
+        if (!mounted || !isCurrentRoute(context)) return;
       }
     }
     Navigator.pop(context, host);

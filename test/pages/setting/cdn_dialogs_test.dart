@@ -521,6 +521,122 @@ void main() {
       expect(find.text(question), findsNothing);
     });
 
+    for (final reachable in [true, false]) {
+      testWidgets('列表：检查期间打开地区菜单，不再选用'
+          '${reachable ? '连得上' : '连不上'}的那个节点', (tester) async {
+        if (!reachable) adapter.bad.add(other);
+        final hold = adapter.hold = Completer();
+        final semantics = tester.ensureSemantics();
+        await open(tester, CdnNodeDialog(sample: _sample()));
+        final region = CdnNodeStore.regionOf(other)!;
+        await tester.runAsync(
+          () => GStorage.localCache.put(LocalCacheKey.cdnNodeRegion, region),
+        );
+        await tester.tap(find.text(other));
+        await tester.pump();
+        await tester.tap(find.byTooltip('选择地区'));
+        await tester.pump();
+        expect(find.bySemanticsLabel(RegExp('正在检查节点')), findsNothing);
+        await tester.pump(const Duration(milliseconds: 500));
+
+        hold.complete();
+        await tester.pumpAndSettle();
+        // 菜单还开着，没有被当成对话框关掉
+        final item = find.widgetWithText(
+          PopupMenuItem<String>,
+          CdnNodeStore.regionLabel(region),
+        );
+        expect(item, findsOneWidget);
+        expect(find.text(question), findsNothing);
+        expect(results, isEmpty);
+        expect(GStorage.localCache.get(LocalCacheKey.cdnNodeRegion), region);
+
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(other));
+        await tester.pumpAndSettle();
+        if (!reachable) {
+          await tester.tap(find.text('确认'));
+          await tester.pumpAndSettle();
+        }
+        expect(results, [other]);
+        semantics.dispose();
+      });
+
+      // 关闭动画期间对话框的 State 还在
+      testWidgets('列表：对话框正在关闭时查出${reachable ? '连得上' : '连不上'}，'
+          '不影响下面的对话框', (tester) async {
+        if (!reachable) adapter.bad.add(other);
+        final hold = adapter.hold = Completer();
+        await open(tester, CdnSelectDialog(sample: _sample()));
+        await tester.tap(find.text('从节点列表选择'));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(other));
+        await tester.pump();
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(find.byType(CdnNodeDialog), findsOneWidget);
+        hold.complete();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(CdnNodeDialog), findsNothing);
+        expect(find.byType(CdnSelectDialog), findsOneWidget);
+        expect(find.text(question), findsNothing);
+        expect(results, isEmpty);
+      });
+
+      testWidgets('手动输入：对话框正在关闭时查出${reachable ? '连得上' : '连不上'}，'
+          '不影响下面的对话框', (tester) async {
+        if (!reachable) adapter.bad.add(other);
+        final hold = adapter.hold = Completer();
+        await open(tester, CdnSelectDialog(sample: _sample()));
+        await tester.tap(find.text('手动输入'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), other);
+        await tester.pump();
+        await tester.tap(find.text('确定'));
+        await tester.pump();
+        expect(find.text('检查中…'), findsOneWidget);
+        await tester.tap(find.text('取消'));
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(find.byType(CdnInputDialog), findsOneWidget);
+        hold.complete();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(CdnInputDialog), findsNothing);
+        expect(find.byType(CdnSelectDialog), findsOneWidget);
+        expect(find.text(question), findsNothing);
+        expect(results, isEmpty);
+      });
+    }
+
+    testWidgets('手动输入：打开期间暂停内置 CDN 测速，取消后接着测', (tester) async {
+      await tester.runAsync(
+        () => GStorage.setting.put(SettingBoxKey.cdnSpeedTest, true),
+      );
+      addTearDown(
+        () => GStorage.setting.put(SettingBoxKey.cdnSpeedTest, false),
+      );
+      final hold = adapter.hold = Completer();
+      await open(tester, CdnSelectDialog(sample: _sample()));
+      expect(adapter.hosts, hasLength(1));
+
+      await tester.tap(find.text('手动输入'));
+      await tester.pumpAndSettle();
+      hold.complete();
+      await tester.pumpAndSettle();
+      expect(adapter.hosts, hasLength(1));
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(adapter.hosts.length, greaterThan(CDNService.values.length));
+      expect(find.text('测速中'), findsNothing);
+    });
+
     testWidgets('列表：直播节点不检查', (tester) async {
       VideoUtils.liveCdnUrl = 'https://$_node';
       addTearDown(() => VideoUtils.liveCdnUrl = null);

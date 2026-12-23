@@ -326,6 +326,10 @@ void main() {
       ..onReset()
       ..cid.value = 2;
     start(page.queryVideoUrl);
+    // Linux 上发请求前要先问 D-Bus 网络状态，等的时间不定
+    for (var i = 0; i < 500 && server.requests < 3; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     await pumpEventQueue();
     expect(server.requests, 3);
     expect(playing(), endsWith('n=3'));

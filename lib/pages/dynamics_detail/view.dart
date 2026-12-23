@@ -60,6 +60,9 @@ typedef _Offsets = ({
   double list,
   int tab,
 
+  /// 记下 [list] 时列表的内容，换了排序或刷新后就不是同一份了
+  Object? data,
+
   /// 正在看的是列表，不是正文。竖屏时两者在同一列里，只能看到一个
   bool showList,
 });
@@ -146,30 +149,62 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
   /// [_offsets] 还没有用到新的布局上
   bool _offsetsPending = false;
 
-  /// 当前标签页的列表。横屏时楼中楼面板也用同一个控制器，排在后面
+  /// 这次竖屏时看过正文、看过列表。没看过的那个，转横屏时回到上次横屏的位置
+  bool _bodySeen = true;
+  bool _listSeen = true;
+
+  /// 当前标签页的列表。楼中楼面板用自己的控制器，不在这里面
   ScrollPosition? _listPosition(ScrollPosition body) => _listController
       ?.positions
       .where((e) => e != body && e.hasContentDimensions)
       .firstOrNull;
 
+  Object? _listData(int tab) => switch (DynType.values[tab]) {
+    .repost => _repostController.loadingState.value.dataOrNull,
+    .reply => controller.loadingState.value.dataOrNull,
+    .like => _likeController.loadingState.value.dataOrNull,
+  };
+
+  /// 竖屏时正文没滚完就是在看正文，滚完了就是在看列表
+  bool _onPortraitScroll(ScrollUpdateNotification notification) {
+    final body = _scrollable?.position;
+    if (notification.metrics.axis == .vertical &&
+        body != null &&
+        body.hasContentDimensions) {
+      if (body.extentAfter < 1) {
+        _listSeen = true;
+      } else {
+        _bodySeen = true;
+      }
+    }
+    return false;
+  }
+
   /// 在布局切换之前调用，此时还是旧的列表
   void _saveOffsets(bool wasPortrait) {
-    // 被别的页面盖住时不排版，上次的还没恢复，现在的位置无效
+    // 被别的页面盖住，上次的还没恢复，现在的位置无效
     if (_offsetsPending) return;
     final body = _scrollable?.position;
     if (body == null || !body.hasContentDimensions) return;
     final tab = tabController.index;
+    final data = _listData(tab);
     final list = _listPosition(body)?.pixels ?? 0;
     if (wasPortrait) {
-      // 正文没滚完时列表总在顶部，滚到列表时正文总在末尾；看不到的那个沿用
-      // 上次横屏时的位置
+      // 正文没滚完时列表总在顶部，滚到列表时正文总在末尾；竖屏时没看过的那个
+      // 沿用上次横屏时的位置
       final last = _offsets;
-      final bodyEnded = body.extentAfter < 1;
-      final showList = bodyEnded && list > 0;
+      final showList = list > 0 && body.extentAfter < 1;
       _offsets = (
-        body: showList ? last?.body ?? body.pixels : body.pixels,
-        list: bodyEnded || last == null || last.tab != tab ? list : last.list,
+        body: last == null || _bodySeen ? body.pixels : last.body,
+        list:
+            last == null ||
+                _listSeen ||
+                last.tab != tab ||
+                !identical(last.data, data)
+            ? list
+            : last.list,
         tab: tab,
+        data: data,
         showList: showList,
       );
       _listScrolledLast = showList;
@@ -178,6 +213,7 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
         body: body.pixels,
         list: list,
         tab: tab,
+        data: data,
         showList: list > 0 && _listScrolledLast,
       );
     }
@@ -189,14 +225,16 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final body = _scrollable?.position;
-      if (body == null || !body.hasContentDimensions) {
-        // 被别的页面盖住，等露出来排好版再恢复
+      if (body == null ||
+          !body.hasContentDimensions ||
+          !TickerMode.getValuesNotifier(context).value.enabled) {
+        // 被别的页面盖住，不排版或按切换前的大小排版，等露出来再恢复
         _restoreOffsets();
         return;
       }
       _offsetsPending = false;
       final offsets = _offsets!;
-      final list = offsets.list > 0 && offsets.tab == tabController.index
+      final list = offsets.tab == tabController.index
           ? _listPosition(body)
           : null;
       // 竖屏时只恢复正在看的那个
@@ -209,6 +247,9 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
       if (restoreList && list.pixels != offsets.list) {
         list.jumpTo(offsets.list);
       }
+      // 转到竖屏后，从正在看的那个开始算
+      _bodySeen = !restoreList;
+      _listSeen = restoreList;
     });
   }
 
@@ -716,12 +757,15 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
 
   Widget _buildPortrait() {
     return DynLayout(
-      left: NestedScrollView(
-        scrollBehavior: const NoOverscrollIndicator(),
-        headerSliverBuilder: _headerSliverBuilder,
-        body: ScaffoldLayout(
-          appBar: _buildTabBar(),
-          body: _buildTabBody(),
+      left: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _onPortraitScroll,
+        child: NestedScrollView(
+          scrollBehavior: const NoOverscrollIndicator(),
+          headerSliverBuilder: _headerSliverBuilder,
+          body: ScaffoldLayout(
+            appBar: _buildTabBar(),
+            body: _buildTabBody(),
+          ),
         ),
       ),
     );

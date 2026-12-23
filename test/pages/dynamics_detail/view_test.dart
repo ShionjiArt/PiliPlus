@@ -220,6 +220,97 @@ void main() {
     expect(replies(tester).pixels, offset);
   });
 
+  // 合上竖屏时，手指放在正文或评论上往下拖，一直回到最上面
+  Future<void> scrollToTop(WidgetTester tester) async {
+    for (var i = 0; i < 12; i++) {
+      await scroll(tester, body, const Offset(230, 200), -400);
+    }
+    expect(body(tester).pixels, 0);
+  }
+
+  testWidgets('合上后把评论滑回顶部，再展开时评论在顶部', (tester) async {
+    await open(tester, unfoldedLandscape);
+    for (var i = 0; i < 4; i++) {
+      await scroll(tester, replies, right, 400);
+    }
+    final offset = replies(tester).pixels;
+    expect(offset, greaterThan(1000));
+    await tester.changeSize(foldedPortrait);
+    expect(replies(tester).pixels, offset);
+
+    await scrollToTop(tester);
+    await tester.changeSize(unfoldedLandscape);
+    expect(body(tester).pixels, 0);
+    expect(replies(tester).pixels, 0);
+  });
+
+  testWidgets('合上后点状态栏回到最上面，再展开时两栏都在顶部', (tester) async {
+    await open(tester, unfoldedLandscape);
+    await scroll(tester, body, left, 200);
+    await scroll(tester, replies, right, 400);
+    await tester.changeSize(foldedPortrait);
+
+    // 不是手指滑动，只有位置变化
+    body(tester).animateTo(
+      0,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.linear,
+    );
+    await tester.pumpAndSettle();
+    await tester.changeSize(unfoldedLandscape);
+    expect(body(tester).pixels, 0);
+    expect(replies(tester).pixels, 0);
+  });
+
+  testWidgets('合上后读完正文又滑到评论，再展开时正文在末尾', (tester) async {
+    await open(tester, unfoldedLandscape);
+    final bodyOffset = await scroll(tester, body, left, 200);
+    await scroll(tester, replies, right, 400);
+    await tester.changeSize(foldedPortrait);
+    for (var i = 0; i < 4; i++) {
+      await scroll(tester, body, const Offset(230, 200), -400);
+    }
+    expect(body(tester).extentAfter, greaterThan(100));
+    for (var i = 0; i < 6; i++) {
+      await scroll(tester, body, middle, 400);
+    }
+    expect(body(tester).extentAfter, 0);
+    final offset = replies(tester).pixels;
+    expect(offset, greaterThan(500));
+
+    await tester.changeSize(unfoldedLandscape);
+    expect(body(tester).pixels, greaterThan(bodyOffset));
+    expect(body(tester).extentAfter, 0);
+    expect(replies(tester).pixels, offset);
+  });
+
+  for (final scrolled in [false, true]) {
+    testWidgets(
+      '合上后换了排序，再展开时评论从头开始${scrolled ? '（合上后滑过正文）' : ''}',
+      (tester) async {
+        await open(tester, unfoldedLandscape);
+        for (var i = 0; i < 8; i++) {
+          await scroll(tester, replies, right, 450);
+        }
+        expect(replies(tester).pixels, greaterThan(3000));
+        await scroll(tester, body, left, 100);
+
+        await tester.changeSize(foldedPortrait);
+        if (scrolled) await scroll(tester, body, middle, 100);
+        final offset = body(tester).pixels;
+        final controller = Get.find<DynamicDetailController>(tag: '1');
+        controller.loadingState.value = Success(
+          fakeReplies(20, prefix: '最新'),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.changeSize(unfoldedLandscape);
+        expect(body(tester).pixels, offset);
+        expect(replies(tester).pixels, 0);
+      },
+    );
+  }
+
   testWidgets('被别的页面盖住时开合，返回后位置还在', (tester) async {
     await open(tester, unfoldedLandscape);
     final bodyOffset = await scroll(tester, body, left, 200);
@@ -241,6 +332,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(body(tester).pixels, bodyOffset);
     expect(replies(tester).pixels, offset);
+  });
+
+  testWidgets('被别的页面盖住时转了一圈，正文靠近末尾时位置也不变', (tester) async {
+    await open(tester, unfoldedPortrait);
+    // 左栏宽一点，正文不多换行：盖住时如果按横屏恢复，会被截断
+    Get.find<DynamicDetailController>(tag: '1').ratio = 0.7;
+    body(tester).jumpTo(body(tester).maxScrollExtent - 60);
+    await tester.pumpAndSettle();
+    final offset = body(tester).pixels;
+
+    Get.toNamed('/other');
+    await tester.pumpAndSettle();
+    await tester.changeSize(unfoldedLandscape);
+    await tester.changeSize(unfoldedPortrait);
+    Get.back();
+    await tester.pumpAndSettle();
+    expect(body(tester).pixels, offset);
   });
 
   testWidgets('转发、赞的列表合上后也停在原来的位置', (tester) async {

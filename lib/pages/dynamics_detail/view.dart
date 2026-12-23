@@ -1,4 +1,5 @@
 import 'dart:async' show Timer;
+import 'dart:math' as math;
 
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/button/style.dart';
@@ -49,6 +50,22 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// 切换横竖屏前的滚动位置，见 [_DynamicDetailPageState._saveOffsets]
+typedef _Offsets = ({
+  /// 正文
+  double body,
+
+  /// [tab] 标签页的列表（评论、转发、赞）
+  double list,
+  int tab,
+
+  /// 记下 [list] 时列表的内容，换了排序或刷新后就不是同一份了
+  Object? data,
+
+  /// 正在看的是列表，不是正文。竖屏时两者在同一列里，只能看到一个
+  bool showList,
+});
 
 class DynamicDetailPage extends StatefulWidget {
   const DynamicDetailPage({super.key});
@@ -113,11 +130,143 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
     );
   }
 
+  /// 正文所在的列表：竖屏时是 NestedScrollView 的外层，横屏时是左栏
   ScrollableState? _scrollable;
+
+  // 竖屏时正文是 NestedScrollView 的头部，横屏时是左栏单独的列表，切换时整个
+  // 重建，滚动位置要自己带过去（iPhone Duo 开合、旋转）
+
+  bool? _wasPortrait;
+
+  /// 标签页列表的控制器：竖屏时是 NestedScrollView 的内层，横屏时和左栏共用
+  ScrollController? _listController;
+
+  /// 横屏时最后滚动的是不是右栏
+  bool _listScrolledLast = false;
+
+  _Offsets? _offsets;
+
+  /// [_offsets] 还没有用到新的布局上
+  bool _offsetsPending = false;
+
+  /// 这次竖屏时看过正文、看过列表。没看过的那个，转横屏时回到上次横屏的位置
+  bool _bodySeen = true;
+  bool _listSeen = true;
+
+  /// 当前标签页的列表。楼中楼面板用自己的控制器，不在这里面
+  ScrollPosition? _listPosition(ScrollPosition body) => _listController
+      ?.positions
+      .where((e) => e != body && e.hasContentDimensions)
+      .firstOrNull;
+
+  Object? _listData(int tab) => switch (DynType.values[tab]) {
+    .repost => _repostController.loadingState.value.dataOrNull,
+    .reply => controller.loadingState.value.dataOrNull,
+    .like => _likeController.loadingState.value.dataOrNull,
+  };
+
+  /// 竖屏时正文没滚完就是在看正文，滚完了就是在看列表
+  bool _onPortraitScroll(ScrollUpdateNotification notification) {
+    final body = _scrollable?.position;
+    if (notification.metrics.axis == .vertical &&
+        body != null &&
+        body.hasContentDimensions) {
+      if (body.extentAfter < 1) {
+        _listSeen = true;
+      } else {
+        _bodySeen = true;
+      }
+    }
+    return false;
+  }
+
+  /// 在布局切换之前调用，此时还是旧的列表
+  void _saveOffsets(bool wasPortrait) {
+    // 被别的页面盖住，上次的还没恢复，现在的位置无效
+    if (_offsetsPending) return;
+    final body = _scrollable?.position;
+    if (body == null || !body.hasContentDimensions) return;
+    final tab = tabController.index;
+    final data = _listData(tab);
+    final list = _listPosition(body)?.pixels ?? 0;
+    if (wasPortrait) {
+      // 正文没滚完时列表总在顶部，滚到列表时正文总在末尾；竖屏时没看过的那个
+      // 沿用上次横屏时的位置
+      final last = _offsets;
+      final showList = list > 0 && body.extentAfter < 1;
+      _offsets = (
+        body: last == null || _bodySeen ? body.pixels : last.body,
+        list:
+            last == null ||
+                _listSeen ||
+                last.tab != tab ||
+                !identical(last.data, data)
+            ? list
+            : last.list,
+        tab: tab,
+        data: data,
+        showList: showList,
+      );
+      _listScrolledLast = showList;
+    } else {
+      _offsets = (
+        body: body.pixels,
+        list: list,
+        tab: tab,
+        data: data,
+        showList: list > 0 && _listScrolledLast,
+      );
+    }
+    _offsetsPending = true;
+    _restoreOffsets();
+  }
+
+  void _restoreOffsets() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final body = _scrollable?.position;
+      if (body == null ||
+          !body.hasContentDimensions ||
+          !TickerMode.getValuesNotifier(context).value.enabled) {
+        // 被别的页面盖住，不排版或按切换前的大小排版，等露出来再恢复
+        _restoreOffsets();
+        return;
+      }
+      _offsetsPending = false;
+      final offsets = _offsets!;
+      final list = offsets.tab == tabController.index
+          ? _listPosition(body)
+          : null;
+      // 竖屏时只恢复正在看的那个
+      final restoreList = list != null && (!isPortrait || offsets.showList);
+      if (!isPortrait || !restoreList) {
+        body.jumpTo(math.min(offsets.body, body.maxScrollExtent));
+      }
+      // 竖屏时 NestedScrollView 会先把正文滚到底。竖屏的位置 Flutter 自己存过，
+      // 换到横屏时往往已经在那里了
+      if (restoreList && list.pixels != offsets.list) {
+        list.jumpTo(offsets.list);
+      }
+      // 转到竖屏后，从正在看的那个开始算
+      _bodySeen = !restoreList;
+      _listSeen = restoreList;
+    });
+  }
+
+  @override
+  bool onNotification(UserScrollNotification notification) {
+    if (!isPortrait && notification.metrics.axis == .vertical) {
+      _listScrolledLast =
+          notification.context?.findAncestorStateOfType<ScrollableState>() !=
+          _scrollable;
+    }
+    return super.onNotification(notification);
+  }
 
   @override
   void dispose() {
     _scrollable = null;
+    _listController = null;
     if (_nativeRoute case final route?) {
       IOSNativeTabBar.removePageActions(route);
     }
@@ -138,6 +287,10 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_wasPortrait case final wasPortrait? when wasPortrait != isPortrait) {
+      _saveOffsets(wasPortrait);
+    }
+    _wasPortrait = isPortrait;
     final route = ModalRoute.of(context);
     if (route != _nativeRoute) {
       if (_nativeRoute case final previous?) {
@@ -455,51 +608,55 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
   Widget _buildTabBar() {
     return SizedBox(
       height: 40,
-      child: DynTabBar(
-        padding: .zero,
-        // isScrollable: true,
-        indicatorSize: .tab,
-        tabAlignment: .start,
-        controller: tabController,
-        labelPadding: const .symmetric(horizontal: 12),
-        dividerColor: colorScheme.outline.withValues(alpha: 0.1),
-        onTap: (value) {
-          if (!tabController.indexIsChanging) {
-            final positions = PrimaryScrollController.of(context).positions;
-            if (positions.length == 1) {
-              final postion = positions.single;
-              if (postion.pixels >= postion.maxScrollExtent) {
-                postion.jumpTo(postion.pixels);
+      // 横屏右栏较窄，数字大或字体大时放不下，改为可以左右滑动
+      child: LayoutBuilder(
+        builder: (_, constraints) => DynTabBar(
+          padding: .zero,
+          isScrollable: !isPortrait,
+          minLabelBarWidth: isPortrait ? null : constraints.maxWidth,
+          indicatorSize: .tab,
+          tabAlignment: .start,
+          controller: tabController,
+          labelPadding: const .symmetric(horizontal: 12),
+          dividerColor: colorScheme.outline.withValues(alpha: 0.1),
+          onTap: (value) {
+            if (!tabController.indexIsChanging) {
+              final positions = PrimaryScrollController.of(context).positions;
+              if (positions.length == 1) {
+                final postion = positions.single;
+                if (postion.pixels >= postion.maxScrollExtent) {
+                  postion.jumpTo(postion.pixels);
+                }
+                switch (value) {
+                  case 0:
+                    _onRefresh(_repostController.onRefresh());
+                  case 1:
+                    _onRefresh(controller.onRefresh());
+                  case 2:
+                    _onRefresh(_likeController.onRefresh());
+                }
+              } else if (positions.length > 1) {
+                positions.elementAt(1).jumpTo(0);
               }
-              switch (value) {
-                case 0:
-                  _onRefresh(_repostController.onRefresh());
-                case 1:
-                  _onRefresh(controller.onRefresh());
-                case 2:
-                  _onRefresh(_likeController.onRefresh());
-              }
-            } else if (positions.length > 1) {
-              positions.elementAt(1).jumpTo(0);
             }
-          }
-        },
-        tabs: DynType.values
-            .map(
-              (e) => Tab(
-                child: Obx(() {
-                  final count = switch (e) {
-                    .repost => _repostController.count.value,
-                    .reply => controller.count.value,
-                    .like => _likeController.count.value,
-                  };
-                  return Text(
-                    '${e.label}${count < 0 ? '' : ' ${NumUtils.numFormat(count)}'}',
-                  );
-                }),
-              ),
-            )
-            .toList(),
+          },
+          tabs: DynType.values
+              .map(
+                (e) => Tab(
+                  child: Obx(() {
+                    final count = switch (e) {
+                      .repost => _repostController.count.value,
+                      .reply => controller.count.value,
+                      .like => _likeController.count.value,
+                    };
+                    return Text(
+                      '${e.label}${count < 0 ? '' : ' ${NumUtils.numFormat(count)}'}',
+                    );
+                  }),
+                ),
+              )
+              .toList(),
+        ),
       ),
     );
   }
@@ -521,29 +678,34 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
       reply = refreshIndicator(onRefresh: controller.onRefresh, child: reply);
     }
 
-    final child = TabBarView(
-      controller: tabController,
-      hitTestBehavior: .translucent,
-      physics: const NeverScrollableScrollPhysics(),
-      horizontalDragGestureRecognizer:
-          CustomHorizontalDragGestureRecognizer.new,
-      children: DynType.values
-          .map(
-            (e) => switch (e) {
-              .repost => DynRepostPage(
-                isPortrait: isPortrait,
-                id: controller.dynItem.idStr,
-                controller: _repostController,
-              ),
-              .reply => reply,
-              .like => DynLikePage(
-                isPortrait: isPortrait,
-                id: controller.dynItem.idStr,
-                controller: _likeController,
-              ),
-            },
-          )
-          .toList(),
+    final child = Builder(
+      builder: (context) {
+        _listController = PrimaryScrollController.maybeOf(context);
+        return TabBarView(
+          controller: tabController,
+          hitTestBehavior: .translucent,
+          physics: const NeverScrollableScrollPhysics(),
+          horizontalDragGestureRecognizer:
+              CustomHorizontalDragGestureRecognizer.new,
+          children: DynType.values
+              .map(
+                (e) => switch (e) {
+                  .repost => DynRepostPage(
+                    isPortrait: isPortrait,
+                    id: controller.dynItem.idStr,
+                    controller: _repostController,
+                  ),
+                  .reply => reply,
+                  .like => DynLikePage(
+                    isPortrait: isPortrait,
+                    id: controller.dynItem.idStr,
+                    controller: _likeController,
+                  ),
+                },
+              )
+              .toList(),
+        );
+      },
     );
     if (isPortrait) {
       return Stack(
@@ -595,12 +757,15 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
 
   Widget _buildPortrait() {
     return DynLayout(
-      left: NestedScrollView(
-        scrollBehavior: const NoOverscrollIndicator(),
-        headerSliverBuilder: _headerSliverBuilder,
-        body: ScaffoldLayout(
-          appBar: _buildTabBar(),
-          body: _buildTabBody(),
+      left: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _onPortraitScroll,
+        child: NestedScrollView(
+          scrollBehavior: const NoOverscrollIndicator(),
+          headerSliverBuilder: _headerSliverBuilder,
+          body: ScaffoldLayout(
+            appBar: _buildTabBar(),
+            body: _buildTabBody(),
+          ),
         ),
       ),
     );

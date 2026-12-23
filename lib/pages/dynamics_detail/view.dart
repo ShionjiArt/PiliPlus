@@ -567,51 +567,55 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
   Widget _buildTabBar() {
     return SizedBox(
       height: 40,
-      child: DynTabBar(
-        padding: .zero,
-        // isScrollable: true,
-        indicatorSize: .tab,
-        tabAlignment: .start,
-        controller: tabController,
-        labelPadding: const .symmetric(horizontal: 12),
-        dividerColor: colorScheme.outline.withValues(alpha: 0.1),
-        onTap: (value) {
-          if (!tabController.indexIsChanging) {
-            final positions = PrimaryScrollController.of(context).positions;
-            if (positions.length == 1) {
-              final postion = positions.single;
-              if (postion.pixels >= postion.maxScrollExtent) {
-                postion.jumpTo(postion.pixels);
+      // 横屏右栏较窄，数字大或字体大时放不下，改为可以左右滑动
+      child: LayoutBuilder(
+        builder: (_, constraints) => DynTabBar(
+          padding: .zero,
+          isScrollable: !isPortrait,
+          minLabelBarWidth: isPortrait ? null : constraints.maxWidth,
+          indicatorSize: .tab,
+          tabAlignment: .start,
+          controller: tabController,
+          labelPadding: const .symmetric(horizontal: 12),
+          dividerColor: colorScheme.outline.withValues(alpha: 0.1),
+          onTap: (value) {
+            if (!tabController.indexIsChanging) {
+              final positions = PrimaryScrollController.of(context).positions;
+              if (positions.length == 1) {
+                final postion = positions.single;
+                if (postion.pixels >= postion.maxScrollExtent) {
+                  postion.jumpTo(postion.pixels);
+                }
+                switch (value) {
+                  case 0:
+                    _onRefresh(_repostController.onRefresh());
+                  case 1:
+                    _onRefresh(controller.onRefresh());
+                  case 2:
+                    _onRefresh(_likeController.onRefresh());
+                }
+              } else if (positions.length > 1) {
+                positions.elementAt(1).jumpTo(0);
               }
-              switch (value) {
-                case 0:
-                  _onRefresh(_repostController.onRefresh());
-                case 1:
-                  _onRefresh(controller.onRefresh());
-                case 2:
-                  _onRefresh(_likeController.onRefresh());
-              }
-            } else if (positions.length > 1) {
-              positions.elementAt(1).jumpTo(0);
             }
-          }
-        },
-        tabs: DynType.values
-            .map(
-              (e) => Tab(
-                child: Obx(() {
-                  final count = switch (e) {
-                    .repost => _repostController.count.value,
-                    .reply => controller.count.value,
-                    .like => _likeController.count.value,
-                  };
-                  return Text(
-                    '${e.label}${count < 0 ? '' : ' ${NumUtils.numFormat(count)}'}',
-                  );
-                }),
-              ),
-            )
-            .toList(),
+          },
+          tabs: DynType.values
+              .map(
+                (e) => Tab(
+                  child: Obx(() {
+                    final count = switch (e) {
+                      .repost => _repostController.count.value,
+                      .reply => controller.count.value,
+                      .like => _likeController.count.value,
+                    };
+                    return Text(
+                      '${e.label}${count < 0 ? '' : ' ${NumUtils.numFormat(count)}'}',
+                    );
+                  }),
+                ),
+              )
+              .toList(),
+        ),
       ),
     );
   }

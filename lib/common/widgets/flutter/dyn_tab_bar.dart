@@ -39,7 +39,12 @@ class DynTabBar extends TabBar {
     super.tabAlignment,
     super.textScaler,
     super.indicatorAnimation,
+    this.minLabelBarWidth,
   });
+
+  /// 标签行的最小宽度，和 [isScrollable] 一起用，传可用的宽度：放得下时和不能
+  /// 滚动时一样，最后一个标签贴着右边；放不下时按文字原宽排开，可以左右滑动
+  final double? minLabelBarWidth;
 
   @override
   State<TabBar> createState() => _DynTabBarState();
@@ -57,11 +62,18 @@ class _DynTabBarState extends TabBarState {
     required MainAxisSize mainAxisSize,
     required List<Widget> children,
   }) {
-    return _TabLabelBar(
+    final labelBar = _TabLabelBar(
       onPerformLayout: onPerformLayout,
       mainAxisSize: .max,
       children: children,
     );
+    if ((widget as DynTabBar).minLabelBarWidth case final minWidth?) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(minWidth: minWidth),
+        child: labelBar,
+      );
+    }
+    return labelBar;
   }
 
   @override

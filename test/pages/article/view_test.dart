@@ -103,6 +103,33 @@ void main() {
     expect(body(tester).pixels, 0);
   });
 
+  testWidgets('合上后换了排序，再展开时右栏从头开始', (tester) async {
+    await open(tester, unfoldedLandscape);
+    for (var i = 0; i < 8; i++) {
+      await tester.dragFrom(right, const Offset(0, -450));
+      await tester.pumpAndSettle();
+    }
+    expect(replies(tester).pixels, greaterThan(3000));
+
+    await tester.changeSize(foldedPortrait);
+    final controller = Get.find<ArticleController>(tag: 'opus1');
+    controller.loadingState.value = Success(fakeReplies(20, prefix: '最新'));
+    await tester.pumpAndSettle();
+    await tester.changeSize(unfoldedLandscape);
+    expect(replies(tester).pixels, 0);
+  });
+
+  testWidgets('横屏时刷新评论，右栏不重建', (tester) async {
+    await open(tester, foldedPortrait);
+    await tester.changeSize(unfoldedLandscape);
+    final list = Scrollable.of(tester.element(reply.first));
+    final controller = Get.find<ArticleController>(tag: 'opus1');
+    controller.loadingState.value = Success(fakeReplies(20, prefix: '最新'));
+    // 整页重建一次
+    await tester.changeSize(const Size(940, 678));
+    expect(Scrollable.of(tester.element(reply.first)), same(list));
+  });
+
   testWidgets('普通打开时正文位置保住，正文顺序正常', (tester) async {
     await open(tester, unfoldedLandscape);
     await tester.dragFrom(left, const Offset(0, -300));

@@ -22,6 +22,7 @@ import 'package:PiliPlus/models/common/image_type.dart';
 import 'package:PiliPlus/models_new/music/bgm_detail.dart';
 import 'package:PiliPlus/pages/common/dyn/common_dyn_page.dart';
 import 'package:PiliPlus/pages/common/dyn/dyn_layout.dart';
+import 'package:PiliPlus/pages/common/dyn/reply_storage_mixin.dart';
 import 'package:PiliPlus/pages/music/controller.dart';
 import 'package:PiliPlus/pages/music/video/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -49,7 +50,8 @@ class MusicDetailPage extends StatefulWidget {
   State<MusicDetailPage> createState() => _MusicDetailPageState();
 }
 
-class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
+class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage>
+    with ReplyStorageMixin {
   @override
   final MusicDetailController controller = Get.putOrFind(
     MusicDetailController.new,
@@ -196,7 +198,7 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
               body: refreshIndicator(
                 onRefresh: controller.onRefresh,
                 child: CustomScrollView(
-                  key: const PageStorageKey('musicReply'),
+                  key: replyStorageKey,
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     buildReplyHeader(),

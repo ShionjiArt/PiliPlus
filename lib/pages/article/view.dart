@@ -28,6 +28,7 @@ import 'package:PiliPlus/pages/article/widgets/opus_content.dart';
 import 'package:PiliPlus/pages/article/widgets/sliver_to_box_adapter.dart';
 import 'package:PiliPlus/pages/common/dyn/common_dyn_page.dart';
 import 'package:PiliPlus/pages/common/dyn/dyn_layout.dart';
+import 'package:PiliPlus/pages/common/dyn/reply_storage_mixin.dart';
 import 'package:PiliPlus/pages/dynamics_repost/view.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
@@ -78,7 +79,7 @@ class ArticlePage extends StatefulWidget {
 }
 
 class _ArticlePageState extends CommonDynPageState<ArticlePage>
-    with DynReplyLocateStateMixin {
+    with DynReplyLocateStateMixin, ReplyStorageMixin {
   @override
   late final ArticleController controller;
   @override
@@ -180,7 +181,7 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
         body: refreshIndicator(
           onRefresh: controller.onRefresh,
           child: CustomScrollView(
-            key: const PageStorageKey('articleReply'),
+            key: replyStorageKey,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               buildReplyHeader(),

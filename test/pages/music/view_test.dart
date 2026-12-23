@@ -127,6 +127,31 @@ void main() {
     expect(body(tester).pixels, 0);
   });
 
+  testWidgets('合上后换了排序，再展开时右栏从头开始', (tester) async {
+    await open(tester, unfoldedLandscape);
+    for (var i = 0; i < 8; i++) {
+      await tester.dragFrom(const Offset(700, 500), const Offset(0, -450));
+      await tester.pumpAndSettle();
+    }
+    expect(replies(tester).pixels, greaterThan(3000));
+
+    await tester.changeSize(foldedPortrait);
+    final controller = Get.find<MusicDetailController>(tag: 'MA1');
+    controller.loadingState.value = Success(fakeReplies(20, prefix: '最新'));
+    await tester.pumpAndSettle();
+    await tester.changeSize(unfoldedLandscape);
+    expect(replies(tester).pixels, 0);
+
+    // 之后照常记住新的位置
+    await tester.dragFrom(const Offset(700, 500), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    final offset = replies(tester).pixels;
+    expect(offset, greaterThan(300));
+    await tester.changeSize(foldedPortrait);
+    await tester.changeSize(unfoldedLandscape);
+    expect(replies(tester).pixels, offset);
+  });
+
   testWidgets('横屏打开后合上，滚过歌曲卡片时标题照常显示', (tester) async {
     await open(tester, unfoldedLandscape);
     expect(titleShown(tester), isFalse);

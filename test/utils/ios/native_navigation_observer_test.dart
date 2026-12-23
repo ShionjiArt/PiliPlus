@@ -130,4 +130,94 @@ void main() {
     expect(observer.canGoBack, isFalse);
     expect(canGoBack.length, calls);
   });
+
+  // 竖状态栏的接管按它暂停和恢复，见 VerticalBarOwner
+  group('topOpaquePage', () {
+    String? top() => observer.topOpaquePage.value?.settings.name;
+
+    testWidgets(
+      'a page opened from a popup is on top, then the page below it',
+      (
+        tester,
+      ) async {
+        await pumpApp(tester);
+        navigatorKey.currentState!.push(page('/video'));
+        await tester.pumpAndSettle();
+        showModalBottomSheet<void>(
+          context: navigatorKey.currentContext!,
+          builder: (_) => const SizedBox(height: 100),
+        );
+        await tester.pumpAndSettle();
+        expect(top(), '/video');
+
+        navigatorKey.currentState!.push(page('/detail'));
+        await tester.pumpAndSettle();
+        expect(top(), '/detail');
+
+        navigatorKey.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(top(), '/video');
+      },
+    );
+
+    testWidgets('the image viewer does not cover the page below it', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      navigatorKey.currentState!.push(page('/video'));
+      await tester.pumpAndSettle();
+      navigatorKey.currentState!.push(
+        HeroDialogRoute<void>(pageBuilder: (_, _, _) => const SizedBox()),
+      );
+      await tester.pumpAndSettle();
+      expect(top(), '/video');
+      expect(observer.topRoute, isA<HeroDialogRoute<void>>());
+
+      navigatorKey.currentState!.push(page('/detail'));
+      await tester.pumpAndSettle();
+      expect(top(), '/detail');
+    });
+
+    testWidgets('follows a replaced page', (tester) async {
+      await pumpApp(tester);
+      navigatorKey.currentState!.push(page('/a'));
+      await tester.pumpAndSettle();
+      navigatorKey.currentState!.pushReplacement(page('/b'));
+      await tester.pumpAndSettle();
+      expect(top(), '/b');
+    });
+  });
+
+  testWidgets('pageOf finds the page without depending on its route', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    var builds = 0;
+    late BuildContext inPage;
+    final route = MaterialPageRoute<void>(
+      builder: (_) => Builder(
+        builder: (context) {
+          builds++;
+          inPage = context;
+          return const SizedBox();
+        },
+      ),
+    );
+    navigatorKey.currentState!.push(route);
+    await tester.pumpAndSettle();
+    expect(observer.pageOf(inPage), same(route));
+
+    late BuildContext inSheet;
+    showModalBottomSheet<void>(
+      context: inPage,
+      builder: (context) {
+        inSheet = context;
+        return const SizedBox(height: 100);
+      },
+    );
+    await tester.pumpAndSettle();
+    expect(builds, 1);
+    expect(observer.pageOf(inPage), same(route));
+    expect(observer.pageOf(inSheet), isNull);
+  });
 }

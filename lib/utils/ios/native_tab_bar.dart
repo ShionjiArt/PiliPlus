@@ -277,27 +277,34 @@ abstract final class IOSNativeTabBar {
         );
   }
 
-  static final _verticalBarOwner = VerticalBarOwner(
-    onChanged: (hides) =>
-        setHidesVerticalBar(hides, statusBar: hides && _ownerHidesStatusBar),
+  static final VerticalBarOwner _verticalBarOwner = VerticalBarOwner(
+    onChanged: (hides) => setHidesVerticalBar(
+      hides,
+      statusBar: _verticalBarOwner.hidesStatusBar,
+    ),
     schedule: (callback) {
       WidgetsBinding.instance.addPostFrameCallback((_) => callback());
       WidgetsBinding.instance.ensureVisualUpdate();
     },
+    topPage: navigationObserver.topOpaquePage,
   );
 
-  /// 最后接管竖状态栏的页面是否还要隐藏顶部的状态栏
-  static bool _ownerHidesStatusBar = false;
-
   /// [page] 在最上层、要隐藏竖状态栏时调用（视频页），见 [VerticalBarOwner]。
-  /// [statusBar] 同 [setHidesVerticalBar]
-  static void claimVerticalBar(Object page, {bool statusBar = false}) {
-    _ownerHidesStatusBar = statusBar;
-    _verticalBarOwner.claim(page);
-  }
+  /// [statusBar] 同 [setHidesVerticalBar]。
+  ///
+  /// [page] 是 [State] 时只在它所在的页面处于最上层期间生效：从它的弹窗里打开
+  /// 别的页面时恢复显示，回来后自动再隐藏
+  static void claimVerticalBar(Object page, {bool statusBar = false}) =>
+      _verticalBarOwner.claim(
+        page,
+        route: page is State && page.mounted
+            ? navigationObserver.pageOf(page.context)
+            : null,
+        statusBar: statusBar,
+      );
 
-  /// [page] 被弹出、被盖住或销毁时调用。只有它仍在隐藏竖状态栏、且这一帧之后
-  /// 没有别的页面接着隐藏时，才恢复显示（顶部的状态栏也一起恢复）
+  /// [page] 被弹出、被盖住或销毁时调用。这一帧之后没有别的页面接着隐藏时，
+  /// 才恢复显示（顶部的状态栏也一起恢复）
   static void releaseVerticalBar(Object page) =>
       _verticalBarOwner.release(page);
 

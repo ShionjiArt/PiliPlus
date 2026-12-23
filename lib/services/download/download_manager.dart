@@ -61,7 +61,7 @@ class DownloadManager {
     task = _start();
   }
 
-  bool get _isCancelled => _cancelToken.isCancelled;
+  bool get isCancelled => _cancelToken.isCancelled;
 
   Future<void> _start() async {
     final file = File(path);
@@ -75,14 +75,14 @@ class DownloadManager {
       } on _RestartDownload {
         // 本地数据作废，删掉后立即从头下载
         await file.tryDel();
-        if (_isCancelled) {
+        if (isCancelled) {
           return _fail(_cancelError);
         }
         if (attempt++ >= maxRetries) {
           return _fail(const IncompleteDownloadException(0, -1));
         }
       } catch (e) {
-        if (_isCancelled || !_canRetry(e) || attempt++ >= maxRetries) {
+        if (isCancelled || !_canRetry(e) || attempt++ >= maxRetries) {
           return _fail(e);
         }
         // 保留已下载的部分，稍后续传
@@ -90,7 +90,7 @@ class DownloadManager {
           Future<void>.delayed(retryDelay),
           _cancelToken.whenCancel,
         ]);
-        if (_isCancelled) {
+        if (isCancelled) {
           return _fail(_cancelError);
         }
       }
@@ -218,7 +218,7 @@ class DownloadManager {
     // 属于 IOException，会走续传，次数用完后标为失败），不能当成下载完成
     await sink.close();
 
-    if (_isCancelled) {
+    if (isCancelled) {
       throw _cancelError;
     }
     if (total >= 0) {

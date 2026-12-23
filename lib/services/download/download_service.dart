@@ -29,6 +29,8 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
+import 'package:collection/collection.dart';
+import 'package:dio/dio.dart' show Dio;
 import 'package:flutter/foundation.dart'
     show kDebugMode, debugPrint, VoidCallback, visibleForTesting;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -41,6 +43,11 @@ import 'package:synchronized/synchronized.dart';
 class DownloadService extends GetxService {
   static const _indexFile = 'index.json';
   static const _maxDanmakuConcurrency = 4;
+
+  /// 连续失败这么多个就不再自动开始下一个：多半是网络问题，
+  /// 剩下的保持「等待中」，不要把整个队列都变成失败
+  static const _maxFailuresInRow = 2;
+  int _failuresInRow = 0;
 
   final _downloadLock = Lock();
 
@@ -322,10 +329,17 @@ class DownloadService extends GetxService {
   }
 
   Future<void> queueDownload(BiliDownloadEntryInfo entry) {
+    _failuresInRow = 0;
+    return _queueDownload(entry);
+  }
+
+  Future<void> _queueDownload(BiliDownloadEntryInfo entry) {
     return _downloadLock.synchronized(() => _prepareDownload(entry));
   }
 
   Future<void> _prepareDownload(BiliDownloadEntryInfo entry) async {
+    // 排队期间被删除了
+    if (!waitDownloadQueue.contains(entry)) return;
     await _downloadManager?.cancel(isDelete: false);
     await _audioDownloadManager?.cancel(isDelete: false);
     _downloadManager = null;
@@ -380,9 +394,6 @@ class DownloadService extends GetxService {
 
         return true;
       } catch (e) {
-        if (!isUpdate) {
-          _updateCurStatus(DownloadStatus.failDanmaku);
-        }
         if (kDebugMode) SmartDialog.showToast(e.toString());
         return false;
       }
@@ -615,6 +626,19 @@ class DownloadService extends GetxService {
     return false;
   }
 
+  /// 和 [getMediaInfo] 一样，测试时换成假的，不发网络请求
+  @visibleForTesting
+  Dio? get downloadDio => null;
+
+  @visibleForTesting
+  Future<BiliDownloadMediaInfo> getMediaInfo(BiliDownloadEntryInfo entry) =>
+      DownloadHttp.getVideoUrl(
+        entry: entry,
+        ep: entry.ep,
+        source: entry.source,
+        pageData: entry.pageData,
+      );
+
   Future<void> _startDownload(BiliDownloadEntryInfo entry) async {
     try {
       // 缓存目录可能被用户用「文件」App 删掉了，重新建好再继续
@@ -625,6 +649,7 @@ class DownloadService extends GetxService {
       }
 
       if (!await downloadDanmaku(entry: entry)) {
+        _onFailed(DownloadStatus.failDanmaku);
         return;
       }
 
@@ -639,12 +664,7 @@ class DownloadService extends GetxService {
       final noVolumeBefore = entry.volume == null;
 
       final qaBefore = entry.preferedVideoQuality;
-      final mediaFileInfo = await DownloadHttp.getVideoUrl(
-        entry: entry,
-        ep: entry.ep,
-        source: entry.source,
-        pageData: entry.pageData,
-      );
+      final mediaFileInfo = await getMediaInfo(entry);
       if (qaBefore != entry.preferedVideoQuality) waitDownloadQueue.refresh();
 
       // pgc segments, volume
@@ -678,6 +698,7 @@ class DownloadService extends GetxService {
             path: path.join(videoDir.path, PathUtils.videoNameType1),
             onReceiveProgress: _onReceive,
             onDone: _onDone,
+            dio: downloadDio,
           );
           break;
         case Type2 mediaFileInfo:
@@ -686,6 +707,7 @@ class DownloadService extends GetxService {
             path: path.join(videoDir.path, PathUtils.videoNameType2),
             onReceiveProgress: _onReceive,
             onDone: _onDone,
+            dio: downloadDio,
           );
           final audio = mediaFileInfo.audio;
           if (audio != null && audio.isNotEmpty) {
@@ -694,6 +716,7 @@ class DownloadService extends GetxService {
               path: path.join(videoDir.path, PathUtils.audioNameType2),
               onReceiveProgress: null,
               onDone: _onAudioDone,
+              dio: downloadDio,
             );
           }
           late final first = mediaFileInfo.video.first;
@@ -709,12 +732,33 @@ class DownloadService extends GetxService {
           break;
       }
     } catch (e, s) {
-      _updateCurStatus(DownloadStatus.failPlayUrl);
       if (kDebugMode) {
         debugPrint('get download url error: $e\n\n$s');
       }
+      _onFailed(DownloadStatus.failPlayUrl);
     }
   }
+
+  /// 删除条目时取消下载，状态也会变成 failDownload，要排除
+  static bool _isFailed(DownloadManager? manager) =>
+      manager != null &&
+      manager.status == DownloadStatus.failDownload &&
+      !manager.isCancelled;
+
+  /// 当前条目下载失败（暂停和取消不算）：接着开始下一个等待中的
+  void _onFailed(DownloadStatus status) {
+    // 准备期间被删除了
+    if (curDownload.value == null) return;
+    _updateCurStatus(status);
+    if (++_failuresInRow >= _maxFailuresInRow) return;
+    if (_firstWaiting case final entry?) {
+      // 可能正在 _downloadLock 里，不能 await，否则会死锁
+      _queueDownload(entry);
+    }
+  }
+
+  BiliDownloadEntryInfo? get _firstWaiting =>
+      waitDownloadQueue.firstWhereOrNull((e) => e.status == .wait);
 
   /// 续传时重新获取的播放地址可能是另一条流（编码、音质或文件大小变了），
   /// 这时已下载的部分不能接着用，否则会拼成一个损坏的文件。
@@ -796,7 +840,11 @@ class DownloadService extends GetxService {
 
   void _onDone([Object? error]) {
     if (error != null) {
-      _updateCurStatus(_downloadManager?.status ?? DownloadStatus.pause);
+      if (_isFailed(_downloadManager)) {
+        _onFailed(DownloadStatus.failDownload);
+      } else {
+        _updateCurStatus(_downloadManager?.status ?? DownloadStatus.pause);
+      }
       return;
     }
 
@@ -813,6 +861,8 @@ class DownloadService extends GetxService {
         _completeDownload();
       } else {
         _updateBiliDownloadEntryJson(curEntryInfo);
+        // 视频下完之前音频就已经失败了
+        if (status == DownloadStatus.failDownloadAudio) _onFailed(status);
       }
     }
   }
@@ -821,13 +871,10 @@ class DownloadService extends GetxService {
     if (_downloadManager?.status == DownloadStatus.completed) {
       if (error == null) {
         _completeDownload();
+      } else if (_isFailed(_audioDownloadManager)) {
+        _onFailed(DownloadStatus.failDownloadAudio);
       } else {
-        final status = _audioDownloadManager?.status ?? DownloadStatus.pause;
-        _updateCurStatus(
-          status == DownloadStatus.failDownload
-              ? DownloadStatus.failDownloadAudio
-              : status,
-        );
+        _updateCurStatus(_audioDownloadManager?.status ?? DownloadStatus.pause);
       }
     }
   }
@@ -851,9 +898,10 @@ class DownloadService extends GetxService {
     nextDownload();
   }
 
+  /// 先找等待中的，没有再取第一个（失败或暂停的）
   void nextDownload() {
-    if (waitDownloadQueue.isNotEmpty) {
-      queueDownload(waitDownloadQueue.first);
+    if (_firstWaiting ?? waitDownloadQueue.firstOrNull case final entry?) {
+      queueDownload(entry);
     }
   }
 

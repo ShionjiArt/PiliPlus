@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
+import 'package:PiliPlus/models_new/download/bili_download_media_file_info.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 
@@ -44,6 +48,110 @@ BiliDownloadEntryInfo _create(String root, int cid, {bool done = false}) {
     ..createSync(recursive: true)
     ..writeAsStringSync(jsonEncode(entry.toJson()));
   return entry;
+}
+
+/// 不发网络请求的 [DownloadService]：播放地址和文件内容都由测试给出
+class _FakeService extends DownloadService implements HttpClientAdapter {
+  /// 每个 cid 依次获取了播放地址
+  final fetched = <int>[];
+
+  /// 获取弹幕、获取播放地址、下载时会失败的 cid
+  final failDanmaku = <int>{};
+  final failUrl = <int>{};
+  final failFile = <int>{};
+  final failAudio = <int>{};
+
+  /// 获取播放地址、下载时停住，等测试放行
+  final holdUrl = <int, Completer<void>>{};
+  final holdFile = <int, Completer<void>>{};
+
+  final requests = <String>[];
+
+  @override
+  late final Dio downloadDio = Dio()..httpClientAdapter = this;
+
+  static Type2File _file(String name) => Type2File(
+    id: 80,
+    baseUrl: 'https://example.com/$name',
+    bandwidth: 100,
+    codecid: 7,
+    size: 0,
+    md5: '',
+    noRexcode: false,
+    frameRate: '',
+    width: 1920,
+    height: 1080,
+    dashDrmType: 0,
+  );
+
+  @override
+  Future<bool> downloadDanmaku({
+    required BiliDownloadEntryInfo entry,
+    bool isUpdate = false,
+  }) async => !failDanmaku.contains(entry.cid);
+
+  @override
+  Future<BiliDownloadMediaInfo> getMediaInfo(
+    BiliDownloadEntryInfo entry,
+  ) async {
+    final cid = entry.cid;
+    fetched.add(cid);
+    await holdUrl[cid]?.future;
+    if (failUrl.contains(cid)) throw 'no url for $cid';
+    return Type2(
+      video: [_file('video/$cid')],
+      audio: failAudio.contains(cid) ? [_file('audio/$cid')] : null,
+    );
+  }
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final [type, id] = options.uri.pathSegments;
+    final cid = int.parse(id);
+    requests.add('$type/$id');
+    if (type == 'audio' || failFile.contains(cid)) {
+      return ResponseBody.fromString('', 403);
+    }
+    if (holdFile[cid] case final hold?) {
+      await Future.any([hold.future, ?cancelFuture]);
+    }
+    return ResponseBody.fromBytes(
+      [1, 2, 3],
+      206,
+      headers: {
+        'content-range': ['bytes 0-2/3'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  void addWaiting(Iterable<int> cids) =>
+      waitDownloadQueue.addAll(cids.map((cid) => _create(downloadPath, cid)));
+
+  BiliDownloadEntryInfo entry(int cid) =>
+      waitDownloadQueue.firstWhere((e) => e.cid == cid);
+
+  Map<int, DownloadStatus> get queue => {
+    for (final e in waitDownloadQueue) e.cid: e.status,
+  };
+
+  Iterable<int> get completed => downloadList.map((e) => e.cid);
+
+  /// 等到不再有新的动作
+  Future<void> settle() async {
+    Object state() => '$fetched $requests $queue $completed';
+    Object last;
+    do {
+      last = state();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    } while (state() != last);
+  }
 }
 
 void main() {
@@ -129,5 +237,88 @@ void main() {
     Directory(entry.pageDirPath).deleteSync(recursive: true);
     await service.cancelDownload(isDelete: false, downloadNext: false);
     expect(entry.status, DownloadStatus.pause);
+  });
+
+  group('失败后接着下载下一个', () {
+    late _FakeService service;
+
+    setUp(() => service = _FakeService());
+
+    test('各种失败都会继续', () async {
+      service
+        ..addWaiting([1, 2, 3, 4, 5, 6, 7, 8])
+        ..failUrl.add(1)
+        ..failFile.add(3)
+        ..failAudio.add(5)
+        ..failDanmaku.add(7)
+        ..queueDownload(service.entry(1));
+      await service.settle();
+
+      expect(service.completed, unorderedEquals([2, 4, 6, 8]));
+      // 等待中的都下完后，再从第一个失败的重试一次，不会来回重试
+      expect(service.fetched, [1, 2, 3, 4, 5, 6, 8, 1]);
+      expect(service.queue, {
+        1: DownloadStatus.failPlayUrl,
+        3: DownloadStatus.failDownload,
+        5: DownloadStatus.failDownloadAudio,
+        7: DownloadStatus.failDanmaku,
+      });
+    });
+
+    test('连续 2 个失败就停下，剩下的保持等待中', () async {
+      service
+        ..addWaiting([1, 2, 3, 4])
+        ..failUrl.addAll([1, 2, 3, 4])
+        ..queueDownload(service.entry(1));
+      await service.settle();
+
+      expect(service.fetched, [1, 2]);
+      expect(service.queue, {
+        1: DownloadStatus.failPlayUrl,
+        2: DownloadStatus.failPlayUrl,
+        3: DownloadStatus.wait,
+        4: DownloadStatus.wait,
+      });
+
+      // 手动点继续后重新计数
+      service.queueDownload(service.entry(3));
+      await service.settle();
+      expect(service.fetched, [1, 2, 3, 4]);
+    });
+
+    test('暂停不算失败，不会开始下一个', () async {
+      service
+        ..addWaiting([1, 2])
+        ..holdFile[1] = Completer()
+        ..queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.requests, ['video/1']);
+
+      await service.cancelDownload(isDelete: false, downloadNext: false);
+      await service.settle();
+      expect(service.fetched, [1]);
+      expect(service.queue, {
+        1: DownloadStatus.pause,
+        2: DownloadStatus.wait,
+      });
+    });
+
+    test('删除正在下载的条目时，只按 downloadNext 决定是否继续', () async {
+      service
+        ..addWaiting([1, 2])
+        ..holdFile[1] = Completer()
+        ..queueDownload(service.entry(1));
+      await service.settle();
+
+      await service.deleteDownload(
+        entry: service.entry(1),
+        removeQueue: true,
+        downloadNext: false,
+      );
+      await service.settle();
+      expect(service.fetched, [1]);
+      expect(service.curDownload.value, isNull);
+      expect(service.queue, {2: DownloadStatus.wait});
+    });
   });
 }

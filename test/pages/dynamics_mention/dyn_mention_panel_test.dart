@@ -75,6 +75,31 @@ void main() {
     expect(panelTop(tester), 72);
   });
 
+  testWidgets('合上竖屏的视频页：拖动面板时键盘收起，拖动不会中断', (tester) async {
+    IOSNativeTabBar.verticalBarHidden.value = true;
+    setView(tester, folded, foldedPadding);
+    await open(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getTopLeft(find.byType(CustomScrollView)) + const Offset(200, 20),
+    );
+    await gesture.moveBy(const Offset(0, -30));
+    await tester.pump();
+    final start = panelTop(tester);
+    // 开始拖动就会收起键盘，动画的每一帧都会重建弹窗
+    for (final bottom in [200.0, 100.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.moveBy(const Offset(0, -20));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(panelTop(tester), moreOrLessEquals(start - 60, epsilon: 0.5));
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('其他时候面板占可用高度的 65%，开合时跟着变', (tester) async {
     setView(tester, unfolded, unfoldedPadding);
     await open(tester);

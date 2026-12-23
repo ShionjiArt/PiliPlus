@@ -36,6 +36,7 @@ class DynMentionPanel extends StatefulWidget {
     ValueChanged<double>? onCachePos,
     MentionItem? top,
   }) {
+    var snapSizes = const [_size];
     return IOSNativeTabBar.showSheet(
       context: Get.context!,
       isScrollControlled: true,
@@ -44,13 +45,16 @@ class DynMentionPanel extends StatefulWidget {
         child: ValueListenableBuilder(
           valueListenable: IOSNativeTabBar.verticalBarHidden,
           builder: (context, _, _) {
-            final snapSizes = _snapSizes(context);
+            // 换了列表（哪怕值一样）面板就会重新吸附，中断正在进行的拖动；
+            // 键盘动画的每一帧都会走到这里，所以比例没变时沿用原来的
+            final size = _initialSize(context);
+            if (size != snapSizes.single) snapSizes = [size];
             return DraggableScrollableSheet(
               expand: false,
               snap: true,
               minChildSize: 0,
               maxChildSize: 1,
-              initialChildSize: offset == 0 ? snapSizes.single : 1,
+              initialChildSize: offset == 0 ? size : 1,
               initialScrollOffset: offset,
               snapSizes: snapSizes,
               builder: (context, scrollController) => DynMentionPanel(
@@ -65,14 +69,16 @@ class DynMentionPanel extends StatefulWidget {
     );
   }
 
-  /// 面板默认占 65% 高。合上竖屏的视频页里弹窗顶部要为摄像头让出一截，按剩下
-  /// 的高度算会矮一些，弹出键盘时盖住搜索框，所以把比例调高补回来
-  static List<double> _snapSizes(BuildContext context) {
-    const size = 0.65;
+  /// 面板默认占的高度
+  static const _size = 0.65;
+
+  /// 合上竖屏的视频页里弹窗顶部要为摄像头让出一截，按剩下的高度算会矮一些，
+  /// 弹出键盘时盖住搜索框，所以把比例调高补回来
+  static double _initialSize(BuildContext context) {
     final inset = IOSNativeTabBar.sheetCameraInset(context);
-    if (inset == 0) return const [size];
+    if (inset == 0) return _size;
     final height = MediaQuery.sizeOf(context).height;
-    return [size * height / (height - inset)];
+    return _size * height / (height - inset);
   }
 
   @override

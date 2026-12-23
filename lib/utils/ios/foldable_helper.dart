@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -47,6 +48,23 @@ abstract final class IOSFoldableHelper {
             GStorage.setting.get(SettingBoxKey.horizontalScreen) != true,
       );
 
+  /// 原版 PiliPlus 和平板上，旧键 horizontalScreen 是第一次读取时按「是不是平板
+  /// 尺寸」自动写进去的，不是用户开的；全屏方向也会同时写成【不改变当前方向】。
+  /// 导入平板的备份、或从在内屏上首次启动的原版升级后，会让折叠屏退出自动模式。
+  /// 只在确认是折叠屏时调用：直板 iPhone 上这个键为 true 只可能是用户开的
+  static void _migrateTabletSettings() {
+    final setting = GStorage.setting;
+    if (setting.get(SettingBoxKey.foldableAutoHorizontal) != null ||
+        setting.get(SettingBoxKey.horizontalScreen) != true) {
+      return;
+    }
+    setting.put(SettingBoxKey.foldableAutoHorizontal, true);
+    if (setting.get(SettingBoxKey.fullScreenMode) ==
+        FullScreenMode.none.index) {
+      setting.put(SettingBoxKey.fullScreenMode, FullScreenMode.auto.index);
+    }
+  }
+
   /// 当前是否处于展开状态（窗口最短边 >= 600pt）
   static bool get isUnfolded => DeviceUtils.isTablet;
 
@@ -88,7 +106,10 @@ abstract final class IOSFoldableHelper {
     }
     if (!_isIPhone) return;
     // 记下启动时的状态，否则第一次开合会被当成启动。方向由 main 设置
-    if (!DeviceUtils.size.isEmpty) _lastUnfolded = isUnfolded;
+    if (!DeviceUtils.size.isEmpty) {
+      _lastUnfolded = isUnfolded;
+      if (isUnfolded) _migrateTabletSettings();
+    }
     WidgetsBinding.instance.addObserver(_FoldObserver());
   }
 
@@ -105,6 +126,8 @@ abstract final class IOSFoldableHelper {
     if (kDebugMode) {
       debugPrint('IOSFoldableHelper: size $size, unfolded $unfolded');
     }
+    // 展开着，或者刚从展开变成合上，都说明是折叠屏
+    if (_isIPhone && (unfolded || !isLaunch)) _migrateTabletSettings();
     final player = PlPlayerController.instance;
     // 朝向值比窗口尺寸先变，播放器当成转了手机，刚自动进了全屏：退出，
     // 方向在退出时按新的状态恢复

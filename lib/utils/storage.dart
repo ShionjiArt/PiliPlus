@@ -87,12 +87,17 @@ abstract final class GStorage {
   static Future<void> importAllSettings(String data) =>
       importAllJsonSettings(jsonDecode(data));
 
-  static Future<List<void>> importAllJsonSettings(
-    Map<String, dynamic> map,
-  ) {
-    return Future.wait([
-      setting.clear().then((_) => setting.putAll(map[setting.name])),
-      video.clear().then((_) => video.putAll(map[video.name])),
+  static Future<void> importAllJsonSettings(Map<String, dynamic> map) async {
+    final settingJson = map[setting.name];
+    final videoJson = map[video.name];
+    // 清空前先确认两部分都在：选错文件（例如旁边的登录信息）时只报错，
+    // 不动原来的设置
+    if (settingJson is! Map || videoJson is! Map) {
+      throw ArgumentError('设置数据格式不正确');
+    }
+    await Future.wait([
+      setting.clear().whenComplete(() => setting.putAll(settingJson)),
+      video.clear().whenComplete(() => video.putAll(videoJson)),
     ]);
   }
 

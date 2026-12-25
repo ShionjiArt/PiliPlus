@@ -1,4 +1,6 @@
 import 'package:PiliPlus/common/widgets/gesture/edge_back_gesture.dart';
+import 'package:PiliPlus/common/widgets/gesture/player_gesture_recognizer.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -78,7 +80,120 @@ class _SlowDrag {
   }
 }
 
+/// 和播放器一样登记手势的画面（见 pl_player 的 `_onPointerDown`），用 iOS 上的
+/// 触发距离：测试跑在电脑上，`Platform.isIOS` 是 false
+class _Player extends StatefulWidget {
+  const _Player();
+
+  @override
+  State<_Player> createState() => _PlayerState();
+}
+
+class _PlayerState extends State<_Player> {
+  int scaleStarts = 0;
+  int longPresses = 0;
+  double scale = 1;
+
+  late final _scale = PlayerScaleGestureRecognizer()
+    ..gestureSettings = playerGestureSettings(isIOS: true)
+    ..onStart = ((_) => scaleStarts++)
+    ..onUpdate = ((details) => scale = details.scale);
+  late final _longPress = LongPressGestureRecognizer(
+    duration: const Duration(milliseconds: 300),
+  )..onLongPressStart = ((_) => longPresses++);
+
+  @override
+  void dispose() {
+    _scale.dispose();
+    _longPress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: .opaque,
+    onPointerDown: (event) {
+      _longPress.addPointer(event);
+      _scale.addPointer(event);
+    },
+    child: const SizedBox.expand(),
+  );
+}
+
 void main() {
+  // 真机上滑得快时，一次移动就有十几 pt
+  for (final step in [5.0, 9.5, 12.0, 17.0]) {
+    testWidgets('视频页：在画面上从左缘右滑能返回（每次移动 ${step}pt）', (
+      tester,
+    ) async {
+      final (navigator, route) = await _pumpPages(
+        tester,
+        body: const _Player(),
+      );
+      final player = tester.state<_PlayerState>(find.byType(_Player));
+
+      final drag = await _SlowDrag.start(tester, _edgeStart);
+      await drag.moveBy(Offset(step * 4, 0), steps: 4);
+      expect(navigator.userGestureInProgress, isTrue);
+      expect(player.scaleStarts, 0);
+      await drag.moveBy(const Offset(480, 0), steps: 12);
+      await drag.up();
+      expect(route.isCurrent, isFalse);
+    }, variant: _ios);
+  }
+
+  testWidgets('直播间：在画面上从左缘 20pt 内右滑能返回（系统内置手势）', (
+    tester,
+  ) async {
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigatorKey,
+        home: const Scaffold(body: Text('first')),
+      ),
+    );
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const Scaffold(body: _Player()),
+    );
+    navigatorKey.currentState!.push(route);
+    await tester.pumpAndSettle();
+    final player = tester.state<_PlayerState>(find.byType(_Player));
+
+    final drag = await _SlowDrag.start(tester, const Offset(10, 300));
+    await drag.moveBy(const Offset(48, 0), steps: 4);
+    expect(navigatorKey.currentState!.userGestureInProgress, isTrue);
+    expect(player.scaleStarts, 0);
+    await drag.moveBy(const Offset(480, 0), steps: 12);
+    await drag.up();
+    expect(route.isCurrent, isFalse);
+  }, variant: _ios);
+
+  testWidgets('两根手指放在画面上慢慢捏，是缩放，不是长按倍速或返回', (
+    tester,
+  ) async {
+    final (navigator, route) = await _pumpPages(tester, body: const _Player());
+    final player = tester.state<_PlayerState>(find.byType(_Player));
+
+    // 一根手指在左缘 48pt 内
+    final left = await tester.startGesture(_edgeStart, pointer: 1);
+    final right = await tester.startGesture(const Offset(400, 300), pointer: 2);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(player.longPresses, 0);
+
+    for (var i = 0; i < 10; i++) {
+      await left.moveBy(const Offset(8, 0));
+      await right.moveBy(const Offset(-8, 0));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(player.longPresses, 0);
+    expect(navigator.userGestureInProgress, isFalse);
+    expect(player.scale, lessThan(0.8));
+    await left.up();
+    await right.up();
+    await tester.pumpAndSettle();
+    expect(route.isCurrent, isTrue);
+  }, variant: _ios);
+
   testWidgets('左缘起手拖过一半松手，返回上一页', (tester) async {
     final (navigator, route) = await _pumpPages(tester);
 

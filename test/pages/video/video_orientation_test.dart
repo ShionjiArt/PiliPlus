@@ -5,6 +5,7 @@ import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -97,23 +98,35 @@ void main() {
     await tester.pumpWidget(
       Directionality(
         textDirection: .ltr,
-        child: ListView(
-          controller: controller.scrollCtr,
-          children: const [SizedBox(height: 2000)],
+        child: ExtendedNestedScrollView(
+          onlyOneScrollInBody: true,
+          key: controller.nestedKey,
+          controller: controller.nestedScrollController,
+          pinnedHeaderSliverHeightBuilder: (_) => 56,
+          headerSliverBuilder: (_, _) => const [
+            SliverToBoxAdapter(child: SizedBox(height: 440)),
+          ],
+          body: ListView(children: const [SizedBox(height: 2000)]),
         ),
       ),
     );
+    final outer = controller.nestedScrollController;
 
     // 滚动控制器挂上了，VideoHeader 还没排过版
+    outer.jumpTo(100);
     controller.initFileSource(_entry(2, 1080, 1920));
     expect(controller.isVertical.value, isTrue);
-    expect(controller.tmpVideoHeight, isNull);
+    // 高度还没有值，不去动滚动位置
+    expect(outer.offset, 100);
 
     controller
       ..onSetVideoConstraints(440, 262, 440)
       ..initFileSource(_entry(3, 1920, 1080));
     expect(controller.isVertical.value, isFalse);
     expect(controller.videoHeight, 262);
+    // 播放器高度变了，滚回顶部重新排版
+    expect(outer.offset, 0);
+    await tester.pump();
 
     controller.initFileSource(_entry(4, 1080, 1920));
     expect(controller.isVertical.value, isTrue);

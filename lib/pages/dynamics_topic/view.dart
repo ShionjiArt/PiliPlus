@@ -157,6 +157,13 @@ class _DynTopicPageState extends State<DynTopicPage>
     );
   }
 
+  double? _appBarHeight;
+  // topPadding 是 DynamicSliverAppBar 算出的标题栏顶边，已按状态栏那一行算
+  void _layoutCallback(double height, double topPadding) {
+    _appBarHeight = height;
+    _controller.appbarOffset = height - kToolbarHeight - topPadding;
+  }
+
   Widget _buildAppBar(LoadingState<TopDetails?> topState) {
     // 展开竖屏时标题栏在状态栏那一行里（iPhone Duo）：头部内容和标题栏
     // 对齐，创建者那一行右边同样让开状态栏
@@ -170,9 +177,8 @@ class _DynTopicPageState extends State<DynTopicPage>
     return switch (topState) {
       Loading() => const SliverAppBar(),
       Success(:final response) when response != null => DynamicSliverAppBar.medium(
-        // padding 是 DynamicSliverAppBar 算出的标题栏顶边，已按状态栏那一行算
-        onPerformLayout: (value, padding) =>
-            _controller.appbarOffset = value.height - kToolbarHeight - padding,
+        maxExtent: _appBarHeight,
+        layoutCallback: _layoutCallback,
         title: IgnorePointer(child: Text(response.topicItem!.name)),
         flexibleSpace: Stack(
           clipBehavior: .none,

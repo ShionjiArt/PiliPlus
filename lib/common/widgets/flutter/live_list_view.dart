@@ -67,12 +67,17 @@ class LiveSliverList extends SliverList {
   }
 }
 
+/// 和 [RenderSliverList] 的区别：从 [initialIndex] 开始排，并且去掉了「滚到
+/// 顶时一直往前补到第 0 项」那一段。直播弹幕裁掉的旧消息会让 itemBuilder
+/// 返回 null，前面补不出来；上游 494c267b7 改成直接用 SDK 的布局（只打了
+/// initialIndex 的补丁）后，裁剪过再滑到顶会一直往回弹，甚至整块空白。
 class RenderLiveSliverList extends RenderSliverList {
   RenderLiveSliverList({
     required super.childManager,
     this.initialIndex = 0,
   });
 
+  @override
   final int initialIndex;
 
   @override

@@ -411,6 +411,8 @@ abstract final class VideoUtils {
           if (defaultCDNService == CDNService.backupUrl || audioKeepsOrigin) {
             return url;
           }
+          // _mirrorRegex 匹配的地址不带端口，不用像上游 #3761 那样改成 443：
+          // http 的地址会变成 http://…:443，连不上
           return uri.replace(host: defaultCDNService.host).toString();
         }
       }

@@ -1,0 +1,64 @@
+name: iOS Release Retry
+
+# iOS Release 分不到 xcode-27 机器时，等 12 小时再自动重跑一次。
+#
+# GitHub 的苹果机器在北京时间晚上到清晨不够用，排队 15 分钟还没分到就会取消任务
+# （https://github.com/orgs/community/discussions/211885）。隔 12 小时正好避开这段时间。
+#
+# - 只管分不到机器的情况，编译出错不重跑。
+# - 每次合并最多重跑一次。手动运行的、已经重跑过的都不管。
+# - 重跑的是同一个提交，会重新判断要不要发布，期间手动发过就不会重复发。
+# - 12 小时由仓库设置里的环境 ios-release-retry（Wait timer）控制，等待不占机器。
+#   环境没有设置等待时间时会马上重跑。
+# - 不能写进 ios_release.yml：等待期间会占住它的 concurrency，挡住后面的发布。
+on:
+  workflow_run:
+    workflows: [iOS Release]
+    types: [completed]
+    branches: [release]
+
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+
+jobs:
+  check:
+    name: Check the cause
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'workflow_run' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      no_runner: ${{ steps.check.outputs.no_runner }}
+    steps:
+      # 分不到机器的任务：被取消、没有机器名、一步都没执行。
+      - name: Check whether a job never got a runner
+        id: check
+        run: |
+          no_runner=$(gh api "$RUN/attempts/1/jobs" --jq '
+            any(.jobs[]; .conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0)')
+          echo "no_runner=$no_runner" | tee -a "$GITHUB_OUTPUT"
+
+  retry:
+    name: Retry after 12 hours
+    needs: check
+    if: needs.check.outputs.no_runner == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: ios-release-retry
+      deployment: false
+    permissions:
+      actions: write
+    steps:
+      - name: Re-run iOS Release
+        run: |
+          if [ "$(gh api "$RUN" --jq .run_attempt)" != 1 ]; then
+            echo "等待期间已经重跑过，不再重跑。"
+            exit 0
+          fi
+          gh api -X POST "$RUN/rerun"

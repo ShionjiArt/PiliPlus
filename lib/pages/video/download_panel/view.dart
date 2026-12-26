@@ -25,6 +25,7 @@ import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:collection/collection.dart' show IterableExtension;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -315,6 +316,23 @@ class _DownloadPanelState extends State<DownloadPanel> {
     );
   }
 
+  /// 音频和视频只能缓存一种，缓存过另一种时说明原因
+  void _showCachedToast(int cid) {
+    final entry = _downloadService.downloadList
+        .followedBy(_downloadService.waitDownloadQueue)
+        .firstWhereOrNull((e) => e.cid == cid);
+    if (entry == null || entry.audioOnly == _audioOnly) return;
+    final cached = entry.audioOnly ? '音频' : '视频';
+    final wanted = _audioOnly ? '音频' : '视频';
+    SmartDialog.showToast(
+      !entry.isCompleted
+          ? '正在缓存$cached，要改成缓存$wanted请先在离线缓存里删除'
+          : _audioOnly
+          ? '已经缓存了视频，在离线缓存里可以直接听音频'
+          : '已经缓存了音频，要缓存视频请先在离线缓存里删除',
+    );
+  }
+
   @pragma('vm:notify-debugger-on-exception')
   bool _onDownload({
     required int indexInSeason,
@@ -329,13 +347,8 @@ class _DownloadPanelState extends State<DownloadPanel> {
       return false;
     }
 
-    if (cidSet.contains(cid)) {
-      if (kDebugMode) {
-        SmartDialog.showToast('downloaded');
-      }
-      return false;
-    }
-
+    // 要在检查有没有缓存过之前：这一集的 cid 就是第 1 个分 P 的，缓存过它时
+    // 其他分 P 也要接着缓存
     if (episode is ugc.EpisodeItem) {
       final pages = episode.pages!;
       if (pages.length > 1) {
@@ -344,6 +357,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
             _onDownload(
               indexInSeason: indexInSeason,
               episode: pages[i],
+              isDownloadAll: true,
               parent: episode,
             );
           }
@@ -351,6 +365,11 @@ class _DownloadPanelState extends State<DownloadPanel> {
         }
         return false;
       }
+    }
+
+    if (cidSet.contains(cid)) {
+      if (!isDownloadAll) _showCachedToast(cid);
+      return false;
     }
 
     try {
@@ -641,9 +660,21 @@ class _DownloadPanelState extends State<DownloadPanel> {
             ),
             _buildBottomBtn(
               text: '查看缓存',
-              onTap: () => Navigator.of(context).push(
-                GetPageRoute(page: () => const DownloadPage()),
-              ),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  GetPageRoute(page: () => const DownloadPage()),
+                );
+                if (!mounted) return;
+                // 可能在里面删掉了几个，删掉的又可以缓存了
+                cidSet
+                  ..clear()
+                  ..addAll(
+                    _downloadService.downloadList
+                        .followedBy(_downloadService.waitDownloadQueue)
+                        .map((e) => e.cid),
+                  );
+                setState(() {});
+              },
             ),
           ],
         ),

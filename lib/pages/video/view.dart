@@ -1295,7 +1295,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                           cid: videoDetailController.cid.value,
                           playerController: plPlayerController!,
                           isFullScreen: plPlayerController!.isFullScreen.value,
-                          isFileSource: videoDetailController.isFileSource,
+                          fileDir: videoDetailController.isFileSource
+                              ? videoDetailController.entry.entryDirPath
+                              : null,
                         ),
                       ),
                     ),

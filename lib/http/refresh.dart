@@ -1,6 +1,7 @@
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/retry_interceptor.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/utils.dart';
@@ -69,6 +70,10 @@ abstract final class RefreshHttp {
     final res = await Request().post(
       Api.confirmRefresh,
       queryParameters: params,
+      // 不重试：第一次可能已经生效，只是没收到回复，再发一次会被当成被拒绝
+      options: Options(
+        extra: {'account': account, ...RetryInterceptor.noRetry},
+      ),
     );
     if (kDebugMode) {
       final json = Utils.jsonEncoder.convert(res.data);
@@ -78,7 +83,8 @@ abstract final class RefreshHttp {
     if (res.data['code'] == 0) {
       return const Success(null);
     } else {
-      return Error(res.data['message']);
+      // 没收到回复时没有 code
+      return Error(res.data['message'], code: res.data['code']);
     }
   }
 }

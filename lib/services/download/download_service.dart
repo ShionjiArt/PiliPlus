@@ -824,7 +824,8 @@ class DownloadService extends GetxService {
         return;
       }
     }
-    if (++_failuresInRow >= _maxFailuresInRow) return;
+    // 视频本来就没有单独的音频，和网络无关，不算连续失败
+    if (status != .noAudioFile && ++_failuresInRow >= _maxFailuresInRow) return;
     if (_firstWaiting case final entry?) {
       // 可能正在 _downloadLock 里，不能 await，否则会死锁
       _queueAfterFailure(entry);

@@ -61,6 +61,8 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
   int _injectAttempts = 0;
   DateTime _lastInjectAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _pollTimer;
+  Timer? _reloadTimer;
+  Timer? _timeoutTimer;
 
   static const _v4JsUri = 'https://static.geetest.com/v4/gt4.js';
   static const _v3JsUri =
@@ -221,7 +223,8 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       const Duration(milliseconds: 250),
       (_) => _probe(ctr),
     );
-    Timer(const Duration(seconds: 5), () {
+    _reloadTimer?.cancel();
+    _reloadTimer = Timer(const Duration(seconds: 5), () {
       if (_done) return;
       if (_lastHost != 'passport.bilibili.com') {
         ctr.loadUrl(
@@ -229,10 +232,11 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
         );
       }
     });
-    Timer(const Duration(seconds: 12), () {
-      if (_done) return;
-      if (_lastHost != 'passport.bilibili.com') {
-      }
+    _timeoutTimer?.cancel();
+    _timeoutTimer = Timer(const Duration(seconds: 12), () {
+      if (_done || !_loading) return;
+      _setLoading(false);
+      _setLoadError('验证码加载失败，请检查网络后重试');
     });
   }
 
@@ -277,6 +281,8 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             step == 'showCaptcha-called' ||
             step == 'success') {
           _setLoading(false);
+          // 网络慢时可能先提示了超时，之后才加载出来
+          _setLoadError(null);
         } else if (step.startsWith('fail')) {
           _setLoading(false);
           _setLoadError('${gt['error'] ?? '验证码加载失败'}');
@@ -312,6 +318,8 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _reloadTimer?.cancel();
+    _timeoutTimer?.cancel();
     super.dispose();
   }
 
@@ -445,6 +453,8 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           left: 8,
           top: 8,
           child: IconButton(
+            // 网页是白底，深色模式下默认的浅色图标看不清
+            color: const Color(0xFF666666),
             icon: const Icon(Icons.close),
             onPressed: () => _finish(null),
             tooltip: '关闭',

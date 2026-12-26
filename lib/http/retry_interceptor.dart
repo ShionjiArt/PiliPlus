@@ -4,6 +4,9 @@ import 'package:dio/dio.dart';
 import 'package:http2/http2.dart';
 
 class RetryInterceptor extends Interceptor {
+  /// 放进 [Options.extra]，这个请求失败后不自动重试
+  static const noRetry = {'_rt': 1 << 30};
+
   final Dio _client;
   final int _count;
   final int _delay;

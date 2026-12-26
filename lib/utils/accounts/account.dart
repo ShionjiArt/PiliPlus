@@ -107,9 +107,14 @@ class LoginAccount extends Account {
   @override
   late final Map<String, String> grpcHeaders = GrpcHeaders.newHeaders(this);
 
+  /// 自动续期会换掉 cookie，不能只读一次
   @override
-  late final String csrf =
-      cookieJar.domainCookies['bilibili.com']!['/']!['bili_jct']!.cookie.value;
+  String get csrf =>
+      cookieJar
+          .domainCookies['bilibili.com']?['/']?['bili_jct']
+          ?.cookie
+          .value ??
+      '';
 
   bool _hasDelete = false;
 
@@ -118,6 +123,9 @@ class LoginAccount extends Account {
     _hasDelete = true;
     return Future.wait([cookieJar.deleteAll(), _box.delete(_midStr)]);
   }
+
+  /// 同一个账号重新登录后，还没结束的请求不能再把旧的登录信息写回去
+  void onReplaced() => _hasDelete = true;
 
   @override
   Future<void>? onChange() {
@@ -151,6 +159,7 @@ class LoginAccount extends Account {
     this._expiresIn,
   }) : type = type ?? {} {
     if (buvid != null) _buvid = buvid;
+    cookieJar.setBuvid3();
   }
 
   factory LoginAccount.fromJson(Map json) => LoginAccount(
@@ -166,7 +175,10 @@ class LoginAccount extends Account {
 
   static int get _nowInSeconds => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
+  /// 要在 [Request.setCookie] 之后调用，见 [Accounts.refreshTokens]
   Future<void> refreshTokenIfNeeded([_]) async {
+    // 用 cookie 登录的没有这两个，续期不了
+    if (_accessKey == null || _refresh == null) return;
     try {
       var expiresIn = _expiresIn;
       if (kDebugMode) {
@@ -203,7 +215,9 @@ class LoginAccount extends Account {
             this,
             session: SESSDATA,
           );
-          if (confirm.isSuccess) {
+          // 服务器明确拒绝时才放弃。没收到回复（断网）时旧的可能已经作废，
+          // 不存新的就得重新登录
+          if (confirm case Success() || Error(code: null)) {
             final nowInSeconds = _nowInSeconds;
 
             final token_info = response['token_info'] as Map;
@@ -240,6 +254,7 @@ class LoginAccount extends Account {
               }
             }
             onSaveCookie(key: 'b_nut', value: nowInSeconds.toString());
+            grpcHeaders.addAll(GrpcHeaders.newHeaders(this));
 
             await onChange();
 

@@ -521,6 +521,19 @@ void main() {
       expect(service.completed, [2]);
     });
 
+    test('连续几个都没有单独的音频文件，也不影响后面的', () async {
+      final service = _FakeService()
+        ..noAudioFile.addAll([1, 2, 3])
+        ..addWaiting([1, 2, 3, 4]);
+      for (final e in service.waitDownloadQueue) {
+        e.audioOnly = true;
+      }
+      await service.queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.completed, [4]);
+      expect(service.queue.values, everyElement(DownloadStatus.noAudioFile));
+    });
+
     test('以前的记录没有新字段，照常读出，按视频和音频播放', () {
       final entry = _create(downloadPath, 1, done: true);
       final json = entry.toJson()

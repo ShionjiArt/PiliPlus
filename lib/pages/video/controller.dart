@@ -2041,10 +2041,8 @@ class VideoDetailController extends GetxController
       grpc: false,
       extraId: extraId,
       offline: isFileSource,
-      playlist: isFileSource
-          ? List<BiliDownloadEntryInfo>.from(localIntroCtr.list)
-          : null,
-      index: isFileSource ? localIntroCtr.index.rawValue : null,
+      // 不用播放页的列表：那里没有只缓存了音频的
+      cid: isFileSource ? cid.value : null,
     );
   }
 

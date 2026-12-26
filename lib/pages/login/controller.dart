@@ -13,6 +13,7 @@ import 'package:PiliPlus/models/login/model.dart';
 import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
+import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:dio/dio.dart';
@@ -272,16 +273,18 @@ class LoginPageController extends GetxController
       );
       if (result.data['code'] == 0) {
         try {
-          await LoginAccount(
-            cookieJar: BiliCookieJar.fromJson(
-              Map.fromEntries(
-                cookieTextController.text.split(';').map((item) {
-                  final list = item.split('=');
-                  return MapEntry(list.first, list.skip(1).join());
-                }),
+          await _addLogin(
+            LoginAccount(
+              cookieJar: BiliCookieJar.fromJson(
+                Map.fromEntries(
+                  cookieTextController.text.split(';').map((item) {
+                    final list = item.split('=');
+                    return MapEntry(list.first, list.skip(1).join());
+                  }),
+                ),
               ),
             ),
-          ).onChange();
+          );
           if (!Accounts.main.isLogin) await switchAccountDialog(Get.context!);
           SmartDialog.showToast('登录成功');
           Get.back();
@@ -300,9 +303,11 @@ class LoginPageController extends GetxController
   Future<void> _saveCookieAccount(Map<String, String> cookies) async {
     try {
       SmartDialog.showToast('正在保存身份信息');
-      await LoginAccount(
-        cookieJar: BiliCookieJar.fromJson(cookies),
-      ).onChange();
+      await Future.wait([
+        _addLogin(LoginAccount(cookieJar: BiliCookieJar.fromJson(cookies))),
+        // 登录过程中的 cookie 存在匿名账号里，登录后清掉
+        AnonymousAccount().delete(),
+      ]);
       if (!Accounts.main.isLogin) await switchAccountDialog(Get.context!);
       SmartDialog.showToast('登录成功');
       Get.back();
@@ -958,18 +963,22 @@ class LoginPageController extends GetxController
         captchaData.token?.isNotEmpty == true;
   }
 
+  Future<void> _addLogin(LoginAccount account) async {
+    await Accounts.addLogin(account);
+    // 重新登录的就是主账号：更新用户信息和网页的 cookie
+    if (identical(Accounts.main, account)) await LoginUtils.onLoginMain();
+  }
+
   Future<void> setAccount(Map tokenInfo, List cookieInfo) async {
     final account = LoginAccount(
       cookieJar: BiliCookieJar.fromList(cookieInfo),
       accessKey: tokenInfo['access_token'],
       refresh: tokenInfo['refresh_token'],
     );
-    await Future.wait([?account.onChange(), AnonymousAccount().delete()]);
-    for (int i = 0; i < AccountType.values.length; i++) {
-      if (Accounts.accountMode[i].mid == account.mid) {
-        Accounts.accountMode[i] = account;
-      }
-    }
+    await Future.wait([
+      _addLogin(account),
+      AnonymousAccount().delete(),
+    ]);
     if (Accounts.main.isLogin) {
       SmartDialog.showToast('登录成功');
     } else {

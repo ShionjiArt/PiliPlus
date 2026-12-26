@@ -16,7 +16,9 @@ class PlDanmaku extends StatefulWidget {
   final PlPlayerController playerController;
   final bool isPipMode;
   final bool isFullScreen;
-  final bool isFileSource;
+
+  /// 离线视频的缓存目录，不是离线视频时为 null
+  final String? fileDir;
 
   const PlDanmaku({
     super.key,
@@ -24,7 +26,7 @@ class PlDanmaku extends StatefulWidget {
     required this.playerController,
     this.isPipMode = false,
     required this.isFullScreen,
-    required this.isFileSource,
+    required this.fileDir,
   });
 
   @override
@@ -46,10 +48,10 @@ class _PlDanmakuState extends State<PlDanmaku> {
     _plDanmakuController = PlDanmakuController(
       widget.cid,
       playerController,
-      widget.isFileSource,
+      widget.fileDir,
     );
     if (playerController.enableShowDanmaku.value) {
-      if (widget.isFileSource) {
+      if (widget.fileDir != null) {
         _plDanmakuController.initFileDmIfNeeded();
       } else {
         _plDanmakuController.queryDanmaku(
@@ -75,7 +77,7 @@ class _PlDanmakuState extends State<PlDanmaku> {
       );
     }
     if (widget.cid != oldWidget.cid) {
-      _plDanmakuController.reset(widget.cid);
+      _plDanmakuController.reset(widget.cid, widget.fileDir);
     }
   }
 

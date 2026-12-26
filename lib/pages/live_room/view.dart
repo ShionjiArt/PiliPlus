@@ -374,8 +374,6 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         !plPlayerController.isDesktopPip) {
       liveController.fsSC.value = null;
     }
-    // 弹幕流按它决定全屏时是否显示醒目留言卡片（DmStreamMixin）
-    liveController.isFullScreen = isFullScreen;
     Widget player = Obx(
       () => LivePlayerLayout(
         scWidth: fullScreenSCWidth,

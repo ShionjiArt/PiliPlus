@@ -1,15 +1,19 @@
 import 'dart:io';
 
+import 'package:PiliPlus/common/widgets/scroll_physics.dart';
 import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
+import 'package:PiliPlus/pages/video/widgets/video_header.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hive_ce/hive.dart';
+import 'package:material_ui/material_ui.dart' show kToolbarHeight;
 
 BiliDownloadEntryInfo _entry(
   int cid,
@@ -93,43 +97,204 @@ void main() {
     expect(controller.firstVideo.height, 1920);
   });
 
-  testWidgets('竖屏布局下切换视频，播放器高度跟着变', (tester) async {
-    final controller = open(_entry(1, 1920, 1080));
+  /// 和视频页竖屏布局一样的头部（见 view.dart 的 `_layoutV`）。
+  /// 466 x 678 是 Duo 合上竖屏，678 x 932 是展开竖屏
+  const folded = Size(466, 678);
+  const unfolded = Size(678, 932);
+  bool isFullScreen = false;
+  bool isPlaying = false;
+
+  double pinnedHeight(VideoDetailController controller, double viewport) =>
+      isFullScreen
+      ? viewport
+      : isPlaying
+      ? controller.minVideoHeight
+      : kToolbarHeight;
+
+  Future<void> pumpPage(
+    WidgetTester tester,
+    VideoDetailController controller, {
+    Size size = folded,
+    bool fullScreen = false,
+    bool playing = false,
+  }) async {
+    isFullScreen = fullScreen;
+    isPlaying = playing;
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = size;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       Directionality(
         textDirection: .ltr,
         child: ExtendedNestedScrollView(
           onlyOneScrollInBody: true,
+          physics: platformClampingPhysics,
           key: controller.nestedKey,
           controller: controller.nestedScrollController,
-          pinnedHeaderSliverHeightBuilder: (_) => 56,
-          headerSliverBuilder: (_, _) => const [
-            SliverToBoxAdapter(child: SizedBox(height: 440)),
+          pinnedHeaderSliverHeightBuilder: (viewport) =>
+              pinnedHeight(controller, viewport),
+          headerSliverBuilder: (_, _) => [
+            VideoHeader(
+              padding: EdgeInsets.zero,
+              ratio: controller.ratio,
+              isVertical:
+                  controller.isVertical.value || controller.verticalLayout,
+              isFullScreen: fullScreen,
+              callback: controller.onSetVideoConstraints,
+              controller: controller.nestedScrollController,
+              isPlaying: () => isPlaying,
+              child: const _Player(),
+            ),
           ],
           body: ListView(children: const [SizedBox(height: 2000)]),
         ),
       ),
     );
-    final outer = controller.nestedScrollController;
+    await tester.pumpAndSettle();
+  }
 
-    // 滚动控制器挂上了，VideoHeader 还没排过版
+  double playerHeight(WidgetTester tester) =>
+      tester.getSize(find.byType(_Player)).height;
+
+  testWidgets('竖屏布局下切换视频，播放器高度跟着变', (tester) async {
+    final controller = open(_entry(1, 1920, 1080));
+    await pumpPage(tester, controller);
+    final outer = controller.nestedScrollController;
+    expect(playerHeight(tester), closeTo(466 * 9 / 16, 0.1));
+
     outer.jumpTo(100);
+    await tester.pump();
     controller.initFileSource(_entry(2, 1080, 1920));
     expect(controller.isVertical.value, isTrue);
-    // 高度还没有值，不去动滚动位置
-    expect(outer.offset, 100);
-
-    controller
-      ..onSetVideoConstraints(440, 262, 440)
-      ..initFileSource(_entry(3, 1920, 1080));
-    expect(controller.isVertical.value, isFalse);
-    expect(controller.videoHeight, 262);
     // 播放器高度变了，滚回顶部重新排版
     expect(outer.offset, 0);
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(playerHeight(tester), closeTo(678 * 0.65, 0.1));
 
-    controller.initFileSource(_entry(4, 1080, 1920));
-    expect(controller.isVertical.value, isTrue);
-    expect(controller.videoHeight, 440);
+    // 4:3 不算竖屏视频，但比 16:9 高，全屏方向仍按横屏
+    controller.initFileSource(_entry(3, 1440, 1080));
+    expect(controller.isVertical.value, isFalse);
+    await tester.pumpAndSettle();
+    expect(playerHeight(tester), closeTo(466 * 3 / 4, 0.1));
+
+    controller.initFileSource(_entry(4, 1920, 1080));
+    await tester.pumpAndSettle();
+    expect(playerHeight(tester), closeTo(466 * 9 / 16, 0.1));
   });
+
+  testWidgets('开合后播放器高度按新的宽度算', (tester) async {
+    final controller = open(_entry(1, 1920, 1080));
+    await pumpPage(tester, controller);
+    await pumpPage(tester, controller, size: unfolded);
+    expect(playerHeight(tester), closeTo(678 * 9 / 16, 0.1));
+    expect(controller.minVideoHeight, closeTo(678 * 9 / 16, 0.1));
+    await pumpPage(tester, controller);
+    expect(playerHeight(tester), closeTo(466 * 9 / 16, 0.1));
+  });
+
+  testWidgets('滚上去再全屏，退出后回到原来的位置', (tester) async {
+    final controller = open(_entry(1, 1080, 1920));
+    for (final playing in [false, true]) {
+      await pumpPage(tester, controller, playing: playing);
+      final outer = controller.nestedScrollController..jumpTo(100);
+      await tester.pumpAndSettle();
+      await pumpPage(tester, controller, fullScreen: true, playing: playing);
+      expect(playerHeight(tester), folded.height);
+      await pumpPage(tester, controller, playing: playing);
+      expect(outer.offset, 100, reason: '播放中：$playing');
+    }
+  });
+
+  testWidgets('播放中刚好滚到 16:9，暂停后再播放不算被遮住', (tester) async {
+    final controller = open(_entry(1, 1080, 1920));
+    for (final size in [folded, unfolded]) {
+      await pumpPage(tester, controller, size: size, playing: true);
+      final position = controller.nestedScrollController.position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(playerHeight(tester), closeTo(size.width * 9 / 16, 0.1));
+      expect(controller.isPlayerOverlapped(position.pixels), isFalse);
+      expect(controller.isPlayerOverlapped(position.pixels + 1), isTrue);
+    }
+  });
+
+  for (final size in [folded, unfolded]) {
+    testWidgets('滚上去全屏后开始播放${size == unfolded ? '并展开' : ''}，退出时播放器不会被遮住', (
+      tester,
+    ) async {
+      final controller = open(_entry(1, 1920, 1080));
+      await pumpPage(tester, controller);
+      final outer = controller.nestedScrollController..jumpTo(200);
+      await tester.pumpAndSettle();
+      expect(playerHeight(tester), lessThan(controller.minVideoHeight));
+
+      await pumpPage(tester, controller, fullScreen: true);
+      await pumpPage(
+        tester,
+        controller,
+        size: size,
+        fullScreen: true,
+        playing: true,
+      );
+      await pumpPage(tester, controller, size: size, playing: true);
+      expect(controller.isPlayerOverlapped(outer.offset), isFalse);
+      expect(playerHeight(tester), closeTo(size.width * 9 / 16, 0.1));
+    });
+  }
+
+  testWidgets('竖屏视频滚到 16:9 后全屏，换成横屏视频再退出，播放器不会被遮住', (
+    tester,
+  ) async {
+    final controller = open(_entry(1, 1080, 1920));
+    await pumpPage(tester, controller, playing: true);
+    final outer = controller.nestedScrollController;
+    outer.jumpTo(controller.maxVideoHeight - controller.minVideoHeight);
+    await tester.pumpAndSettle();
+    expect(playerHeight(tester), closeTo(466 * 9 / 16, 0.1));
+
+    await pumpPage(tester, controller, fullScreen: true, playing: true);
+    controller.initFileSource(_entry(2, 1920, 1080));
+    await pumpPage(tester, controller, fullScreen: true, playing: true);
+    await pumpPage(tester, controller, playing: true);
+    expect(outer.offset, 0);
+    expect(playerHeight(tester), closeTo(466 * 9 / 16, 0.1));
+  });
+
+  testWidgets('展开时滚上去全屏再合上，退出时标题栏还在', (tester) async {
+    final controller = open(_entry(1, 1920, 1080));
+    await pumpPage(tester, controller, size: unfolded);
+    final outer = controller.nestedScrollController..jumpTo(320);
+    await tester.pumpAndSettle();
+    await pumpPage(tester, controller, size: unfolded, fullScreen: true);
+    await pumpPage(tester, controller, fullScreen: true);
+    await pumpPage(tester, controller);
+    expect(outer.offset, closeTo(466 * 9 / 16 - kToolbarHeight, 0.1));
+    expect(playerHeight(tester), closeTo(kToolbarHeight, 0.1));
+  });
+
+  testWidgets('全屏时才换成竖屏布局，高度没有值也能播放、切换和退出全屏', (tester) async {
+    final controller = open(_entry(1, 1920, 1080));
+    // 展开横屏全屏后合上：VideoHeader 一出现就是全屏
+    await pumpPage(tester, controller, fullScreen: true);
+    expect(controller.isPlayerOverlapped(0), isTrue);
+
+    controller.initFileSource(_entry(2, 1080, 1920));
+    expect(controller.isVertical.value, isTrue);
+    await tester.pumpAndSettle();
+
+    await pumpPage(tester, controller);
+    expect(controller.nestedScrollController.offset, 0);
+    expect(controller.isPlayerOverlapped(0), isFalse);
+    expect(playerHeight(tester), closeTo(678 * 0.65, 0.1));
+  });
+}
+
+class _Player extends LeafRenderObjectWidget {
+  const _Player();
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => RenderConstrainedBox(
+    additionalConstraints: const BoxConstraints.expand(),
+  );
 }

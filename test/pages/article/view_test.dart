@@ -4,6 +4,8 @@ import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/pages/article/controller.dart';
 import 'package:PiliPlus/pages/article/view.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -89,6 +91,36 @@ void main() {
 
   const left = Offset(200, 500);
   const right = Offset(700, 500);
+
+  testWidgets('设置里关掉操作栏时只留发评论按钮', (tester) async {
+    Future<void> openWithStats() async {
+      await open(tester, foldedPortrait);
+      Get.find<ArticleController>(tag: 'opus1')
+          .stats
+          .value = ModuleStatModel.fromJson(
+        const {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await openWithStats();
+    expect(find.text('收藏'), findsOne);
+    expect(find.byType(FloatingActionButton), findsOne);
+    Get.back();
+    await tester.pumpAndSettle();
+
+    // 不能 await：测试的假时钟里等不到写盘完成，值已经在内存里了
+    GStorage.setting.put(SettingBoxKey.showDynActionBar, false);
+    addTearDown(() {
+      GStorage.setting.delete(SettingBoxKey.showDynActionBar);
+    });
+    await openWithStats();
+    for (final size in [unfoldedPortrait, unfoldedLandscape]) {
+      await tester.changeSize(size);
+      expect(find.text('收藏'), findsNothing, reason: '$size');
+      expect(find.byType(FloatingActionButton), findsOne, reason: '$size');
+    }
+  });
 
   testWidgets('横屏右栏的评论，合上再展开后回到原来的位置', (tester) async {
     await open(tester, unfoldedLandscape);

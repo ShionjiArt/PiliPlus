@@ -5,7 +5,6 @@ import 'package:PiliPlus/grpc/bilibili/community/service/dm/v1.pb.dart';
 import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
-import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
@@ -16,11 +15,14 @@ class PlDanmakuController {
   PlDanmakuController(
     this._cid,
     this._plPlayerController,
-    this._isFileSource,
+    this._fileDir,
   ) : _mergeDanmaku = _plPlayerController.mergeDanmaku;
 
   final bool _mergeDanmaku;
-  final bool _isFileSource;
+
+  /// 离线视频的缓存目录，不是离线视频时为 null
+  String? _fileDir;
+  bool get _isFileSource => _fileDir != null;
   late final _isLogin = Accounts.main.isLogin;
   final PlPlayerController _plPlayerController;
 
@@ -33,8 +35,10 @@ class PlDanmakuController {
     _requestedSeg.clear();
   }
 
-  void reset(int cid) {
+  void reset(int cid, String? fileDir) {
     _cid = cid;
+    _fileDir = fileDir;
+    _fileDmLoaded = false;
     _dmSegMap.clear();
     _requestedSeg.clear();
   }
@@ -47,14 +51,17 @@ class PlDanmakuController {
       return;
     }
     _requestedSeg.add(segmentIndex);
+    final cid = _cid;
     final res = await DmGrpc.dmSegMobile(
-      cid: _cid,
+      cid: cid,
       segmentIndex: segmentIndex + 1,
     );
+    // 等的时候换了视频
+    if (cid != _cid) return;
 
     if (res case Success(:final response)) {
       if (response.state == 1) {
-        _plPlayerController.dmState.add(_cid);
+        _plPlayerController.dmState.add(cid);
       }
       handleDanmaku(response.elems);
     } else {
@@ -112,21 +119,17 @@ class PlDanmakuController {
   void initFileDmIfNeeded() {
     if (_fileDmLoaded) return;
     _fileDmLoaded = true;
-    _initFileDm();
+    _initFileDm(_fileDir!);
   }
 
   @pragma('vm:notify-debugger-on-exception')
-  Future<void> _initFileDm() async {
+  Future<void> _initFileDm(String dir) async {
     try {
-      final file = File(
-        path.join(
-          (_plPlayerController.dataSource as FileSource).dir,
-          PathUtils.danmakuName,
-        ),
-      );
+      final file = File(path.join(dir, PathUtils.danmakuName));
       if (!file.existsSync()) return;
       final bytes = await file.readAsBytes();
-      if (bytes.isEmpty) return;
+      // 读的时候换了视频
+      if (bytes.isEmpty || dir != _fileDir) return;
       final elem = DmSegMobileReply.fromBuffer(bytes).elems;
       handleDanmaku(elem);
     } catch (e, s) {

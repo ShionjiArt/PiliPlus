@@ -10,6 +10,9 @@ import 'package:PiliPlus/pages/dynamics/widgets/dynamic_panel.dart';
 import 'package:PiliPlus/pages/dynamics_detail/controller.dart';
 import 'package:PiliPlus/pages/dynamics_detail/view.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
+import 'package:PiliPlus/utils/ios/native_tab_bar.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -128,6 +131,38 @@ void main() {
   const left = Offset(200, 500);
   const right = Offset(700, 500);
   const middle = Offset(230, 500);
+
+  testWidgets('设置里关掉操作栏时只留发评论按钮，按钮进了竖状态栏就都不显示', (tester) async {
+    // 不能 await：测试的假时钟里等不到写盘完成，值已经在内存里了
+    GStorage.setting.put(SettingBoxKey.showDynActionBar, false);
+    addTearDown(() {
+      IOSNativeTabBar.pageActionsVisible.value = false;
+      GStorage.setting.delete(SettingBoxKey.showDynActionBar);
+    });
+    await open(tester, foldedPortrait);
+    for (final size in [unfoldedPortrait, unfoldedLandscape, foldedPortrait]) {
+      await tester.changeSize(size);
+      expect(find.text('转发'), findsNothing, reason: '$size');
+      expect(find.byType(FloatingActionButton), findsOne, reason: '$size');
+    }
+
+    IOSNativeTabBar.pageActionsVisible.value = true;
+    await tester.pumpAndSettle();
+    expect(find.text('转发'), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
+  });
+
+  testWidgets('操作栏默认显示，按钮进了竖状态栏时只去掉发评论按钮', (tester) async {
+    addTearDown(() => IOSNativeTabBar.pageActionsVisible.value = false);
+    await open(tester, foldedPortrait);
+    expect(find.text('分享'), findsOne);
+    expect(find.byType(FloatingActionButton), findsOne);
+
+    IOSNativeTabBar.pageActionsVisible.value = true;
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsOne);
+    expect(find.byType(FloatingActionButton), findsNothing);
+  });
 
   testWidgets('横屏在看正文时合上，正文停在原来的位置，再展开也一样', (tester) async {
     await open(tester, unfoldedLandscape);

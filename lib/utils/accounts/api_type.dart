@@ -122,6 +122,9 @@ abstract final class ApiType {
     Api.preCapture,
     Api.safeCenterSmsCode,
     Api.safeCenterSmsVerify,
+    // 这两个会返回新账号的 cookie，不能存进当前的主账号
+    Api.safeCenterSecVerify,
+    Api.webExchangeCookie,
     Api.oauth2AccessToken,
   };
 }

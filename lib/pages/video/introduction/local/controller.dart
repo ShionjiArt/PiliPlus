@@ -51,7 +51,10 @@ class LocalIntroController extends CommonIntroController {
     super.onInit();
     videoDetail.value.title = videoDetailCtr.args['title'];
     final controller = Get.find<DownloadController>();
-    list = RxList<BiliDownloadEntryInfo>(controller.episodes);
+    // 只缓存了音频的没有画面，在缓存列表里点开是听音频，这里不放进来
+    list = RxList<BiliDownloadEntryInfo>(
+      controller.episodes.where((e) => !e.audioOnly).toList(),
+    );
     final currCid = videoDetailCtr.cid.value;
     final index = list.indexWhere((e) => e.cid == currCid);
     this.index.value = index;

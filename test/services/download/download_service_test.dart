@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/download/bili_download_media_file_info.dart';
+import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -62,6 +63,9 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
   final failUrl = <int>{};
   final failFile = <int>{};
   final failAudio = <int>{};
+
+  /// 只缓存音频，但没有单独的音频文件的 cid
+  final noAudioFile = <int>{};
 
   /// 获取弹幕、获取播放地址、下载时停住，等测试放行
   final holdDanmaku = <int, Completer<void>>{};
@@ -120,6 +124,7 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
     fetched.add(cid);
     await holdUrl[cid]?.future;
     if (failUrl.contains(cid)) throw 'no url for $cid';
+    if (noAudioFile.contains(cid)) throw DownloadStatus.noAudioFile;
     return Type2(
       video: [_file('video/$cid', applyCustomCDN)],
       audio: failAudio.contains(cid) || badNode.contains('audio/$cid')
@@ -480,6 +485,71 @@ void main() {
       expect(service.fetched, [1]);
       expect(service.curDownload.value, isNull);
       expect(service.queue, {2: DownloadStatus.wait});
+    });
+  });
+
+  group('只缓存音频', () {
+    test('不下载弹幕，记录里记着只有音频', () async {
+      final service = _FakeService()
+        ..failDanmaku.add(1)
+        ..addWaiting([1]);
+      final entry = service.entry(1)..audioOnly = true;
+      await service.queueDownload(entry);
+      await service.settle();
+      expect(service.completed, [1]);
+
+      final json = jsonDecode(
+        File('${entry.entryDirPath}/entry.json').readAsStringSync(),
+      );
+      expect(json['audio_only'], isTrue);
+      expect(
+        BiliDownloadEntryInfo.fromJson(json, entry.entryDirPath).audioOnly,
+        isTrue,
+      );
+      final source = FileSource.fromEntry(entry..hasDashAudio = true);
+      expect(source.videoSource, '${entry.entryDirPath}/80/video.m4s');
+      expect(source.audioSource, isNull);
+    });
+
+    test('没有单独的音频文件时说明原因，接着下载下一个', () async {
+      final service = _FakeService()
+        ..noAudioFile.add(1)
+        ..addWaiting([1, 2]);
+      await service.queueDownload(service.entry(1)..audioOnly = true);
+      await service.settle();
+      expect(service.queue, {1: DownloadStatus.noAudioFile});
+      expect(service.completed, [2]);
+    });
+
+    test('连续几个都没有单独的音频文件，也不影响后面的', () async {
+      final service = _FakeService()
+        ..noAudioFile.addAll([1, 2, 3])
+        ..addWaiting([1, 2, 3, 4]);
+      for (final e in service.waitDownloadQueue) {
+        e.audioOnly = true;
+      }
+      await service.queueDownload(service.entry(1));
+      await service.settle();
+      expect(service.completed, [4]);
+      expect(service.queue.values, everyElement(DownloadStatus.noAudioFile));
+    });
+
+    test('以前的记录没有新字段，照常读出，按视频和音频播放', () {
+      final entry = _create(downloadPath, 1, done: true);
+      final json = entry.toJson()
+        ..['has_dash_audio'] = true
+        ..remove('audio_only')
+        ..remove('audio_quality')
+        ..remove('prefered_audio_quality')
+        ..remove('audio_quality_pithy_description');
+      final old = BiliDownloadEntryInfo.fromJson(
+        jsonDecode(jsonEncode(json)),
+        entry.entryDirPath,
+      )..entryDirPath = entry.entryDirPath;
+      expect(old.audioOnly, isFalse);
+      final source = FileSource.fromEntry(old);
+      expect(source.videoSource, '${entry.entryDirPath}/80/video.m4s');
+      expect(source.audioSource, '${entry.entryDirPath}/80/audio.m4s');
     });
   });
 

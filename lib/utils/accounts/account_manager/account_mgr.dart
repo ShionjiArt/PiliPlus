@@ -168,6 +168,10 @@ class AccountManager extends Interceptor {
       'hdslb.com',
       'biliimg.com',
       'site/getCoin',
+      // 启动时自动续期
+      'passport-login/oauth2/info',
+      'passport-login/oauth2/refresh_token',
+      'passport-login/confirm/refresh',
     ];
     String url = err.requestOptions.uri.toString();
     if (kDebugMode) debugPrint('🌹🌹ApiInterceptor: $url\n$err');
@@ -175,7 +179,9 @@ class AccountManager extends Interceptor {
         (url.contains('skipSegments') && err.requestOptions.method == 'GET')) {
       // skip
     } else {
-      dioError(err).then((res) => SmartDialog.showToast(res + url));
+      // 参数里可能有登录密钥，不显示
+      final address = url.split('?').first;
+      dioError(err).then((res) => SmartDialog.showToast(res + address));
     }
   }
 

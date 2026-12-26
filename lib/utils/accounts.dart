@@ -48,6 +48,32 @@ abstract final class Accounts {
     );
   }
 
+  /// 登录信息快到期时自动续期。要在 [Request.setCookie] 之后调用：更早发请求时
+  /// 账号的 cookie 还没接上，「禁用 SSL 证书验证」也还没生效，而且之后一直不生效
+  static void refreshTokens() {
+    for (final a in account.values) {
+      a.refreshTokenIfNeeded();
+    }
+  }
+
+  /// 保存新登录的账号。同一个账号之前登录过时（例如登录失效后重新登录），
+  /// 沿用原来的用途（主账号、记录观看等），并换掉正在用的旧实例
+  static Future<void> addLogin(LoginAccount newAccount) async {
+    final mid = newAccount.mid;
+    final old = account.get(mid.toString());
+    if (old != null) {
+      newAccount.type.addAll(old.type);
+      old.onReplaced();
+    }
+    for (final type in AccountType.values) {
+      if (accountMode[type.index].mid == mid) {
+        newAccount.type.add(type);
+        accountMode[type.index] = newAccount;
+      }
+    }
+    await newAccount.onChange();
+  }
+
   static Future<void> clear() async {
     await account.clear();
     for (int i = 0; i < AccountType.values.length; i++) {

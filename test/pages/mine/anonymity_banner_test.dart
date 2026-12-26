@@ -15,9 +15,10 @@ void main() {
     () => Accounts.account.put(
       '1',
       LoginAccount(
-        BiliCookieJar.fromJson({'DedeUserID': '1', 'bili_jct': '1'}),
-        null,
-        null,
+        cookieJar: BiliCookieJar.fromJson({
+          'DedeUserID': '1',
+          'bili_jct': '1',
+        }),
       ),
     ),
   );

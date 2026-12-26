@@ -84,6 +84,7 @@
 - [x] 系统播放器：来电、Siri、闹钟结束后自动接着播；打开视频后直接回桌面也会自动进入画中画，画中画里连播时窗口不再消失；开着自动画中画锁屏，声音继续；缓冲时暂停后屏幕会正常熄灭；外接键盘按 M 可以静音；评论的「视频截图」可用；旧格式的离线视频不再只有声音（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 - [x] 加载中点转圈图标，不再让上一个视频在后台出声，HDR 也不会被换成普通播放（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 - [x] 修复有的视频一直「加载中」：接口只给 PCDN 地址时，换到镜像站却留着原来的端口，永远连不上（原版也有）（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 双指双击开关弹幕（原版 2.2.2 新增）和慢慢捏合缩放、左边缘返回互不影响；全屏里换成横屏视频或开合手机后退出全屏，画面不再被遮住；在线视频网络慢时换分 P，不再混进上一个的弹幕（[#85](https://github.com/ShionjiArt/PiliPlus/pull/85)）
 - [x] CDN：选用自定义节点前先检查能不能连上；选到内置镜像时直接切到对应选项；直播 CDN 填错会当场说明原因，也可以粘贴整条直播流链接；节点列表的地区菜单恢复可用；「音频不跟随 CDN 设置」对听视频页也有效（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 
 ## 离线缓存
@@ -94,6 +95,8 @@
 - [x] 一个缓存失败后，后面排队的会接着下载；大文件中途多次切换网络也能续传下完；自定义节点失效时换回内置 CDN 的地址；刚开始时点暂停会真的停下（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
 - [x] 修复下载途中缓存记录可能被写坏，重启后这个缓存从列表里消失（原版也有）（[#82](https://github.com/ShionjiArt/PiliPlus/pull/82)）
 - [x] 离线视频退到后台后被划掉，不再丢失观看进度；文件夹里只有一集且设为「列表循环」时会重播（[#81](https://github.com/ShionjiArt/PiliPlus/pull/81)）
+- [x] 离线连续播放时，从第二个视频起也有弹幕（原版也有）（[#85](https://github.com/ShionjiArt/PiliPlus/pull/85)）
+- [x] 只缓存音频：不混进离线视频的连续播放；已经缓存过音频或视频、想换另一种时说明怎么做；没有单独音频的视频不会让后面的缓存停住；合集里一集的第 1 个分 P 缓存过，也能一次缓存其余分 P（[#85](https://github.com/ShionjiArt/PiliPlus/pull/85)）
 
 ## 投屏
 
@@ -109,6 +112,7 @@
 - [x] iOS 检查更新只打开安装包，不会打开同名的 .sha256 校验文件；没有当前平台的安装包时不提示更新（[#53](https://github.com/ShionjiART/PiliPlus/pull/53)）
 - [x] iOS 版可以从 AltStore 或 SideStore 安装和更新：在 iPhone 上打开 <https://shionjiart.github.io/PiliPlus/>，点「添加到 AltStore」或「添加到 SideStore」，也可以手动添加源 `https://shionjiart.github.io/PiliPlus/altstore.json`。每次发布新版本后源会自动更新（[#68](https://github.com/ShionjiART/PiliPlus/pull/68)）。源和 App 在 AltStore 里显示为「PiliPlus (sssakuya)」，和原版区分开（[#69](https://github.com/ShionjiART/PiliPlus/pull/69)）
 - [x] 导入设置（包括从 WebDAV 恢复）选错文件时只提示失败，不再把原来的设置清空（原版也有）（[#83](https://github.com/ShionjiArt/PiliPlus/pull/83)）
+- [x] 登录：登录第二个账号不再弄乱当前主账号（原版 2.2.2 也有）；重新登录已有的账号后，重启也保留主账号、观看记录等用途；请求失败的提示里不再显示登录密钥；自动续期后马上生效，断网也不会丢掉登录（[#85](https://github.com/ShionjiArt/PiliPlus/pull/85)）
 
 ## 已知问题
 

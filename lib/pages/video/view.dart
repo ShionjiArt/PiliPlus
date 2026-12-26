@@ -262,7 +262,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     final positions = videoDetailController.nestedScrollController.positions;
     if (positions.isNotEmpty) {
       final position = positions.single as NestedScrollPosition;
-      if (status.isPlaying) position.localJumpTo(0);
+      if (status.isPlaying &&
+          videoDetailController.isPlayerOverlapped(position.pixels)) {
+        position.localJumpTo(0.0);
+      }
       position.applyContentDimensions(
         position.minScrollExtent,
         position.maxScrollExtent + videoDetailController.lastPinnedHeight,
@@ -600,23 +603,30 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
+  bool _isPlaying() => plPlayerController?.playerStatus.isPlaying ?? false;
+
   double _pinnedHeaderSliverHeightBuilder(double viewportDimension) {
     if (!isShowing) return videoDetailController.lastPinnedHeight;
     final isFullScreen = this.isFullScreen;
     return videoDetailController.lastPinnedHeight = isFullScreen || !isPortrait
         ? viewportDimension
-        : (plPlayerController?.playerStatus.isPlaying ?? false)
+        : _isPlaying()
         ? videoDetailController.minVideoHeight
         : kToolbarHeight;
   }
 
-  List<Widget> _headerSliverBuilder(bool isPipMode) {
+  List<Widget> _headerSliverBuilder(bool isPipMode, bool isFullScreen) {
     return [
       VideoHeader(
         padding: padding,
-        isVertical: videoDetailController.isVertical.value,
+        ratio: videoDetailController.ratio,
+        isVertical:
+            videoDetailController.isVertical.value ||
+            videoDetailController.verticalLayout,
         isFullScreen: isFullScreen || !isPortrait || isPipMode,
         callback: videoDetailController.onSetVideoConstraints,
+        controller: videoDetailController.nestedScrollController,
+        isPlaying: _isPlaying,
         child: videoPlayer(),
       ),
     ];
@@ -635,7 +645,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         controller: videoDetailController.nestedScrollController,
         scrollBehavior: const NoOverscrollIndicator(),
         pinnedHeaderSliverHeightBuilder: _pinnedHeaderSliverHeightBuilder,
-        headerSliverBuilder: (_, _) => _headerSliverBuilder(isPipMode),
+        headerSliverBuilder: (_, _) =>
+            _headerSliverBuilder(isPipMode, isFullScreen),
         // 播放器延伸到左右安全区下面，下方内容避开；
         // 竖状态栏隐藏后（iPhone Duo）下方内容也铺满
         body: ValueListenableBuilder(
@@ -1284,7 +1295,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                           cid: videoDetailController.cid.value,
                           playerController: plPlayerController!,
                           isFullScreen: plPlayerController!.isFullScreen.value,
-                          isFileSource: videoDetailController.isFileSource,
+                          fileDir: videoDetailController.isFileSource
+                              ? videoDetailController.entry.entryDirPath
+                              : null,
                         ),
                       ),
                     ),

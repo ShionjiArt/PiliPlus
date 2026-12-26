@@ -62,7 +62,8 @@ jobs:
     name: Build and publish
     needs: plan
     if: needs.plan.outputs.release == 'true' || needs.plan.outputs.dry_run == 'true'
-    # 代码用到了 iOS 27.1 SDK 的 API，macos-26 只有 Xcode 26，要用 Xcode 27 的镜像（目前是公开预览）。
+    # 代码用到了 iOS 27.1 SDK 的 API，macos-26 只有 Xcode 26，要用 Xcode 27 的镜像。
+    # 分不到机器时由 ios_release_retry.yml 等 12 小时再重跑一次。
     runs-on: xcode-27
     timeout-minutes: 90
     permissions:

@@ -192,12 +192,26 @@ class _FakeService extends DownloadService implements HttpClientAdapter {
   /// 等到不再有新的动作
   Future<void> settle() async {
     Object state() => '$fetched $requests $queue $completed';
-    // CI 的磁盘慢，读写文件时状态可能好一会儿不变，连续几次没变才算停下
+    // CI 的磁盘慢，读写文件时状态可能好一会儿不变，连续几次没变才算停下。
+    // 每次自己也读写一遍文件，磁盘越慢等得越久
     for (var quiet = 0; quiet < 4;) {
       final last = state();
-      await Future<void>.delayed(const Duration(milliseconds: 75));
+      await Future.wait([
+        Future<void>.delayed(const Duration(milliseconds: 75)),
+        _touchDisk(),
+      ]);
       quiet = state() == last ? quiet + 1 : 0;
     }
+  }
+
+  /// 和写缓存记录一样：建目录、写临时文件、改名，再读出来删掉
+  static Future<void> _touchDisk() async {
+    final dir = await Directory.systemTemp.createTemp('settle');
+    for (var i = 0; i < 4; i++) {
+      final file = await File('${dir.path}/$i.tmp').writeAsString('$i');
+      await (await file.rename('${dir.path}/$i')).readAsString();
+    }
+    await dir.delete(recursive: true);
   }
 }
 

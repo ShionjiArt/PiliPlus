@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -84,6 +85,9 @@ class _FakeWidget extends PlatformInAppWebViewWidget {
   void dispose() {}
 }
 
+// Linux 上弹窗用的是另一个网页组件，这几个测试只在 Mac 上跑
+final _skip = Platform.isLinux;
+
 void main() {
   late _FakeWeb web;
   setUp(() => InAppWebViewPlatform.instance = web = _FakeWeb());
@@ -110,7 +114,7 @@ void main() {
     await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();
     expect(await res, isNull);
-  });
+  }, skip: _skip);
 
   testWidgets('提示失败后又加载出来，照常验证', (tester) async {
     final res = await open(tester);
@@ -135,7 +139,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(await res, {'pass_token': 'token'});
-  });
+  }, skip: _skip);
 
   testWidgets('正常加载时不提示失败；深色模式下关闭按钮在白底上看得清', (tester) async {
     web.state = {
@@ -159,5 +163,5 @@ void main() {
     // 点旁边关掉后没有留下定时器
     Get.back();
     await tester.pumpAndSettle();
-  });
+  }, skip: _skip);
 }
